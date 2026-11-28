@@ -1,0 +1,99 @@
+name: Build & Release TogetherSub APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Prepare Release Keystore (if configured in Secrets)
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ]; then
+            mkdir -p keystore
+            echo "$KEYSTORE_B64" | base64 -d > keystore/togethersub-release.jks
+            cat <<EOF > keystore/keystore.properties
+          storeFile=keystore/togethersub-release.jks
+          storePassword=$STORE_PASS
+          keyAlias=${KEY_ALIAS:-togethersub}
+          keyPassword=${KEY_PASS:-$STORE_PASS}
+          EOF
+            echo "has_keystore=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_keystore=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build APK
+        env:
+          SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
+        run: |
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            gradle assembleRelease --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk TogetherSub-release.apk
+          else
+            gradle assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk TogetherSub-release.apk
+          fi
+
+      - name: Generate version.json for in-app auto-updater
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME:-v1.0.1}"
+          VERSION_NAME="${TAG_NAME#v}"
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+')
+          cat <<EOF > version.json
+          {
+            "versionCode": ${VERSION_CODE:-2},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/TogetherSub-release.apk",
+            "changelog": "Automated release ${TAG_NAME}"
+          }
+          EOF
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TogetherSub-apk
+          path: |
+            TogetherSub-release.apk
+            version.json
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            TogetherSub-release.apk
+            version.json
+          generate_release_notes: true

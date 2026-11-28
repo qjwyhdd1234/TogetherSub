@@ -1,0 +1,608 @@
+package com.togethersub.app.service
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import com.togethersub.app.MainActivity
+import com.togethersub.app.R
+import com.togethersub.app.TogetherSubApp
+import com.togethersub.app.model.AppSettings
+import com.togethersub.app.ocr.ImagePreprocessor
+import com.togethersub.app.ocr.OcrTextPostProcessor
+import com.togethersub.app.ui.i18n.AppI18n
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class SubtitleCaptureService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val app by lazy { application as TogetherSubApp }
+    private val container by lazy { app.container }
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var overlayController: OverlayController
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var captureBufferBitmap: Bitmap? = null
+
+    private var currentSettings = AppSettings()
+    private var isPaused = false
+    private var captureJob: Job? = null
+    private var settingsJob: Job? = null
+
+    private var screenWidth = 1080
+    private var screenHeight = 1920
+    private var screenDensityDpi = 420
+
+    private var lastFrameSignature: FloatArray? = null
+    private var lastRecognizedText: String = ""
+    private var emptyFramesCount = 0
+    private var blackFramesCount = 0
+    private var lastOcrAttemptAtMs = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        refreshScreenMetrics()
+
+        overlayController = OverlayController(
+            context = this,
+            windowManager = windowManager,
+            onCaptureRectCommitted = { isLandscape, rect ->
+                serviceScope.launch {
+                    container.settingsRepository.updateSettings { prev ->
+                        if (isLandscape) prev.copy(landscapeCaptureRect = rect)
+                        else prev.copy(portraitCaptureRect = rect)
+                    }
+                    lastFrameSignature = null
+                }
+            },
+            onSubtitlePosCommitted = { isLandscape, pos ->
+                serviceScope.launch {
+                    container.settingsRepository.updateSettings { prev ->
+                        if (isLandscape) prev.copy(landscapeSubtitlePos = pos)
+                        else prev.copy(portraitSubtitlePos = pos)
+                    }
+                }
+            },
+            onTogglePause = { togglePause() },
+            onToggleLock = {
+                serviceScope.launch {
+                    container.settingsRepository.updateSettings { it.copy(overlayLocked = !it.overlayLocked) }
+                }
+            },
+            onToggleBorder = {
+                serviceScope.launch {
+                    container.settingsRepository.updateSettings { it.copy(borderHidden = !it.borderHidden) }
+                }
+            },
+            onOpenApp = {
+                val openIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(openIntent)
+            },
+            onStopService = { stopSelfAndCleanup() }
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelfAndCleanup()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_PAUSE -> {
+                togglePause()
+                return START_NOT_STICKY
+            }
+        }
+
+        ensureNotificationChannel()
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+            ?: Activity.RESULT_CANCELED
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            updateError("未获取屏幕采集授权，服务已退出")
+            stopSelfAndCleanup()
+            return START_NOT_STICKY
+        }
+
+        startProjectionPipeline(resultCode, resultData)
+        return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshScreenMetrics()
+        rebuildImageReaderAndResizeDisplay()
+        overlayController.onScreenSizeChanged(screenWidth, screenHeight, currentSettings)
+        lastFrameSignature = null
+    }
+
+    private fun startProjectionPipeline(resultCode: Int, resultData: Intent) {
+        val projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = projectionManager.getMediaProjection(resultCode, resultData)
+        if (projection == null) {
+            updateError("无法创建 MediaProjection 会话")
+            stopSelfAndCleanup()
+            return
+        }
+
+        mediaProjection = projection
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post {
+                    logEvent("系统停止了屏幕采集")
+                    stopSelfAndCleanup()
+                }
+            }
+        }, mainHandler)
+
+        refreshScreenMetrics()
+        createVirtualDisplay(projection)
+
+        settingsJob?.cancel()
+        settingsJob = serviceScope.launch {
+            container.settingsRepository.settingsFlow.collectLatest { settings ->
+                currentSettings = settings
+                overlayController.show(screenWidth, screenHeight, settings)
+                overlayController.applySettings(settings, isPaused)
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(NOTIFICATION_ID, buildNotification())
+            }
+        }
+
+        container.updateSubtitleState {
+            it.copy(
+                isServiceRunning = true,
+                isPaused = false,
+                errorMessage = null,
+                recentLogs = it.appendLog("${nowStamp()} 悬浮字幕服务已启动")
+            )
+        }
+
+        startCaptureLoop()
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun createVirtualDisplay(projection: MediaProjection) {
+        imageReader?.close()
+        imageReader = ImageReader.newInstance(
+            screenWidth.coerceAtLeast(64),
+            screenHeight.coerceAtLeast(64),
+            PixelFormat.RGBA_8888,
+            2
+        )
+        virtualDisplay?.release()
+        virtualDisplay = projection.createVirtualDisplay(
+            "TogetherSubCapture",
+            screenWidth,
+            screenHeight,
+            screenDensityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            imageReader!!.surface,
+            null,
+            mainHandler
+        )
+    }
+
+    @SuppressLint("WrongConstant")
+    private fun rebuildImageReaderAndResizeDisplay() {
+        val vd = virtualDisplay ?: return
+        val newReader = ImageReader.newInstance(
+            screenWidth.coerceAtLeast(64),
+            screenHeight.coerceAtLeast(64),
+            PixelFormat.RGBA_8888,
+            2
+        )
+        vd.resize(screenWidth, screenHeight, screenDensityDpi)
+        vd.surface = newReader.surface
+        imageReader?.close()
+        imageReader = newReader
+    }
+
+    private fun startCaptureLoop() {
+        captureJob?.cancel()
+        captureJob = serviceScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                val interval = currentSettings.captureIntervalMs.coerceIn(200L, 1500L)
+                if (isPaused) {
+                    delay(300L)
+                    continue
+                }
+
+                val cycleStart = System.currentTimeMillis()
+                runCatching { processSingleTick() }
+                    .onFailure { err ->
+                        withContext(Dispatchers.Main) {
+                            updateError(err.message ?: "字幕处理异常")
+                        }
+                    }
+
+                val elapsed = System.currentTimeMillis() - cycleStart
+                val remaining = (interval - elapsed).coerceAtLeast(60L)
+                delay(remaining)
+            }
+        }
+    }
+
+    private suspend fun processSingleTick() {
+        val settings = currentSettings
+        val reader = imageReader ?: return
+        val image = reader.acquireLatestImage() ?: return
+
+        val croppedBitmap = try {
+            extractCroppedBitmap(image, settings)
+        } finally {
+            image.close()
+        } ?: return
+
+        try {
+            val signature = ImagePreprocessor.computeSignature(croppedBitmap)
+            val cropInfo = "${croppedBitmap.width}×${croppedBitmap.height}"
+
+            if (ImagePreprocessor.isMostlyBlackFrame(signature)) {
+                blackFramesCount++
+                if (blackFramesCount == 4) {
+                    val warn = AppI18n.forSetting(settings.uiLanguage).blackFrameWarning
+                    withContext(Dispatchers.Main) {
+                        container.updateSubtitleState {
+                            it.copy(
+                                captureDebugInfo = cropInfo,
+                                errorMessage = warn,
+                                recentLogs = it.appendLog("${nowStamp()} $warn")
+                            )
+                        }
+                    }
+                }
+                return
+            }
+            blackFramesCount = 0
+
+            val nowMs = System.currentTimeMillis()
+            val changed = ImagePreprocessor.hasSignificantFrameChange(
+                lastFrameSignature,
+                signature,
+                settings.frameDiffThreshold
+            )
+            val idleRetryDue = lastRecognizedText.isEmpty() && (nowMs - lastOcrAttemptAtMs >= 1000L)
+            if (!changed && !idleRetryDue) {
+                return
+            }
+            lastFrameSignature = signature
+            lastOcrAttemptAtMs = nowMs
+
+            val t0 = System.currentTimeMillis()
+            val ocrResult = container.ocrCoordinator.processFrame(croppedBitmap, settings)
+            if (ocrResult.isFailure) {
+                val msg = ocrResult.exceptionOrNull()?.message ?: "OCR 失败"
+                withContext(Dispatchers.Main) { updateError(msg) }
+                return
+            }
+
+            val ocrOutput = ocrResult.getOrNull()
+            if (ocrOutput == null) {
+                emptyFramesCount++
+                withContext(Dispatchers.Main) {
+                    if (emptyFramesCount >= 3 && lastRecognizedText.isNotEmpty()) {
+                        lastRecognizedText = ""
+                        overlayController.updateSubtitle("", isPaused)
+                        container.updateSubtitleState {
+                            it.copy(
+                                recognizedSourceText = "",
+                                translatedText = "",
+                                captureDebugInfo = cropInfo,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        container.updateSubtitleState {
+                            it.copy(captureDebugInfo = cropInfo, errorMessage = null)
+                        }
+                    }
+                }
+                return
+            }
+
+            emptyFramesCount = 0
+
+            // Skip re-translation if OCR output is nearly identical to the active line
+            if (!ocrOutput.alreadyTranslated &&
+                lastRecognizedText.isNotEmpty() &&
+                OcrTextPostProcessor.similarity(ocrOutput.text, lastRecognizedText) >= 0.92
+            ) {
+                return
+            }
+            lastRecognizedText = ocrOutput.text
+
+            val translationResult = container.translationCoordinator.translateOcrOutput(ocrOutput, settings)
+            if (translationResult.isFailure) {
+                val msg = translationResult.exceptionOrNull()?.message ?: "翻译失败"
+                withContext(Dispatchers.Main) {
+                    container.updateSubtitleState {
+                        it.copy(
+                            recognizedSourceText = ocrOutput.text,
+                            captureDebugInfo = cropInfo,
+                            errorMessage = msg,
+                            recentLogs = it.appendLog("${nowStamp()} 错误: $msg")
+                        )
+                    }
+                }
+                return
+            }
+
+            val translated = translationResult.getOrNull()
+            val latencyMs = System.currentTimeMillis() - t0
+            withContext(Dispatchers.Main) {
+                if (translated == null) {
+                    overlayController.updateSubtitle("", isPaused)
+                    container.updateSubtitleState {
+                        it.copy(
+                            recognizedSourceText = ocrOutput.text,
+                            translatedText = "",
+                            detectedSourceLanguage = ocrOutput.detectedLanguage,
+                            captureDebugInfo = cropInfo,
+                            lastEngineLabel = "${ocrOutput.engineTag} · 同语隐藏",
+                            lastLatencyMs = latencyMs,
+                            errorMessage = null
+                        )
+                    }
+                } else {
+                    overlayController.updateSubtitle(translated.translatedText, isPaused)
+                    container.updateSubtitleState {
+                        it.copy(
+                            recognizedSourceText = ocrOutput.text,
+                            translatedText = translated.translatedText,
+                            detectedSourceLanguage = translated.resolvedSourceLanguage,
+                            captureDebugInfo = cropInfo,
+                            lastEngineLabel = translated.engineLabel,
+                            lastLatencyMs = latencyMs,
+                            errorMessage = null,
+                            recentLogs = if (translated.fromCache) {
+                                it.recentLogs
+                            } else {
+                                it.appendLog(
+                                    "${nowStamp()} [${translated.resolvedSourceLanguage?.shortLabel ?: "?"}→${settings.targetLanguage.shortLabel}] ${translated.translatedText.take(28)}"
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        } finally {
+            if (!croppedBitmap.isRecycled) croppedBitmap.recycle()
+        }
+    }
+
+    private fun extractCroppedBitmap(image: Image, settings: AppSettings): Bitmap? {
+        val plane = image.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * image.width
+        val totalWidth = image.width + rowPadding / pixelStride
+
+        val reusable = captureBufferBitmap
+        val fullBitmap = if (reusable != null &&
+            !reusable.isRecycled &&
+            reusable.width == totalWidth &&
+            reusable.height == image.height
+        ) {
+            reusable
+        } else {
+            reusable?.recycle()
+            Bitmap.createBitmap(totalWidth, image.height, Bitmap.Config.ARGB_8888).also {
+                captureBufferBitmap = it
+            }
+        }
+        buffer.rewind()
+        fullBitmap.copyPixelsFromBuffer(buffer)
+
+        val rawCaptureRect = overlayController.getActiveCapturePixelRect(settings)
+        val rawExcludeRects = overlayController.getSelfOverlayRects()
+        val captureRect = ImagePreprocessor.scaleRect(
+            rawCaptureRect,
+            screenWidth,
+            screenHeight,
+            image.width,
+            image.height
+        )
+        val excludeRects = rawExcludeRects.map {
+            ImagePreprocessor.scaleRect(it, screenWidth, screenHeight, image.width, image.height)
+        }
+        return ImagePreprocessor.cropAndMask(fullBitmap, captureRect, excludeRects)
+    }
+
+    private fun togglePause() {
+        isPaused = !isPaused
+        overlayController.applySettings(currentSettings, isPaused)
+        overlayController.updateSubtitle(container.subtitleState.value.translatedText, isPaused)
+        container.updateSubtitleState {
+            it.copy(
+                isPaused = isPaused,
+                recentLogs = it.appendLog("${nowStamp()} ${if (isPaused) "已暂停识别" else "已恢复识别"}")
+            )
+        }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(NOTIFICATION_ID, buildNotification())
+    }
+
+    private fun refreshScreenMetrics() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            screenWidth = bounds.width()
+            screenHeight = bounds.height()
+            screenDensityDpi = resources.configuration.densityDpi
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            screenWidth = dm.widthPixels
+            screenHeight = dm.heightPixels
+            screenDensityDpi = dm.densityDpi
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.notif_channel_desc)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            100,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val pauseIntent = PendingIntent.getService(
+            this,
+            101,
+            Intent(this, SubtitleCaptureService::class.java).setAction(ACTION_TOGGLE_PAUSE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            102,
+            Intent(this, SubtitleCaptureService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val s = AppI18n.forSetting(currentSettings.uiLanguage)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(s.notifTitle)
+            .setContentText(
+                if (isPaused) s.notifTextPaused else s.notifTextActive
+            )
+            .setSmallIcon(R.drawable.ic_sub_notification)
+            .setOngoing(true)
+            .setContentIntent(contentIntent)
+            .addAction(0, if (isPaused) s.resumeButton else s.pauseButton, pauseIntent)
+            .addAction(0, s.stopButton, stopIntent)
+            .build()
+    }
+
+    private fun updateError(message: String) {
+        container.updateSubtitleState {
+            it.copy(
+                errorMessage = message,
+                recentLogs = it.appendLog("${nowStamp()} 错误: $message")
+            )
+        }
+    }
+
+    private fun logEvent(message: String) {
+        container.updateSubtitleState {
+            it.copy(recentLogs = it.appendLog("${nowStamp()} $message"))
+        }
+    }
+
+    private fun stopSelfAndCleanup() {
+        captureJob?.cancel()
+        settingsJob?.cancel()
+        overlayController.hide()
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.close()
+        imageReader = null
+        captureBufferBitmap?.recycle()
+        captureBufferBitmap = null
+        mediaProjection?.stop()
+        mediaProjection = null
+
+        container.updateSubtitleState {
+            it.copy(
+                isServiceRunning = false,
+                isPaused = false,
+                translatedText = "",
+                recentLogs = it.appendLog("${nowStamp()} 服务已停止")
+            )
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopSelfAndCleanup()
+        serviceScope.cancel()
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            container.ocrCoordinator.release()
+        }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun nowStamp(): String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+
+    companion object {
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+        const val ACTION_STOP = "com.togethersub.app.ACTION_STOP"
+        const val ACTION_TOGGLE_PAUSE = "com.togethersub.app.ACTION_TOGGLE_PAUSE"
+        private const val CHANNEL_ID = "togethersub_capture_channel"
+        private const val NOTIFICATION_ID = 4201
+    }
+}

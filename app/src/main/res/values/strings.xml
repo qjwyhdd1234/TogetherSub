@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">TogetherSub</string>
+    <string name="notif_channel_name">Live Subtitle OCR Service</string>
+    <string name="notif_channel_desc">Floating real-time subtitle translation over Togetherly and video apps</string>
+    <string name="notif_title">TogetherSub Running</string>
+    <string name="notif_text">Tap to open app, or use notification actions to pause/stop</string>
+</resources>

@@ -1,0 +1,67 @@
+package com.togethersub.app
+
+import com.togethersub.app.model.IntRect
+import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.ocr.ImagePreprocessor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NormalizedRectTest {
+
+    @Test
+    fun mapsNormalizedRectToPixelBoundsSafely() {
+        val rect = NormalizedRect(0.1f, 0.3f, 0.9f, 0.4f)
+        val pixels = rect.toPixelBounds(1000, 2000)
+        assertEquals(100, pixels.left)
+        assertEquals(600, pixels.top)
+        assertEquals(900, pixels.right)
+        assertEquals(800, pixels.bottom)
+    }
+
+    @Test
+    fun scalesRectBetweenScreenAndImageDimensions() {
+        val rect = IntRect(100, 300, 900, 500)
+        val scaled = ImagePreprocessor.scaleRect(rect, 1000, 2000, 500, 1000)
+        assertEquals(IntRect(50, 150, 450, 250), scaled)
+    }
+
+    @Test
+    fun computesSelfOverlayExclusionMaskInLocalCoords() {
+        val capture = IntRect(100, 600, 900, 800)
+        val subtitleBar = IntRect(200, 750, 800, 860)
+        val localMask = ImagePreprocessor.computeLocalExclusionRect(capture, subtitleBar)
+
+        assertNotNull(localMask)
+        assertEquals(IntRect(100, 150, 700, 200), localMask)
+    }
+
+    @Test
+    fun returnsNullWhenNoOverlap() {
+        val capture = IntRect(100, 600, 900, 750)
+        val subtitleBar = IntRect(100, 800, 900, 900)
+        assertNull(ImagePreprocessor.computeLocalExclusionRect(capture, subtitleBar))
+    }
+
+    @Test
+    fun detectsLocalizedSubtitleChangeEvenWhenGlobalMadIsSmall() {
+        val prev = FloatArray(864) { 0.1f }
+        val curr = prev.clone()
+        // Simulate thin white subtitle strokes affecting ~4% (35/864) of the capture box
+        for (i in 600 until 635) {
+            curr[i] = 0.25f // delta = 0.15 -> global MAD = (35*0.15)/864 = 0.006 (< 0.008)
+        }
+        assertTrue(ImagePreprocessor.hasSignificantFrameChange(prev, curr, madThreshold = 0.008f))
+    }
+
+    @Test
+    fun detectsMostlyBlackFrameForDrmDiagnostic() {
+        val black = FloatArray(100) { 0.01f }
+        val normal = FloatArray(100) { 0.01f }.also { it[50] = 0.85f }
+        assertTrue(ImagePreprocessor.isMostlyBlackFrame(black))
+        assertFalse(ImagePreprocessor.isMostlyBlackFrame(normal))
+    }
+}

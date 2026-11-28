@@ -1,0 +1,47 @@
+package com.togethersub.app
+
+import com.togethersub.app.model.AppLanguage
+import com.togethersub.app.model.AppSettings
+import com.togethersub.app.model.EngineMode
+import com.togethersub.app.translate.TranslationCoordinator
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SettingsDefaultsTest {
+
+    @Test
+    fun defaultTargetLanguageFollowsPhoneLocale() {
+        assertEquals(AppLanguage.ZH, AppLanguage.defaultForSystemLocale("zh"))
+        assertEquals(AppLanguage.RU, AppLanguage.defaultForSystemLocale("ru"))
+        assertEquals(AppLanguage.EN, AppLanguage.defaultForSystemLocale("en"))
+        assertEquals(AppLanguage.EN, AppLanguage.defaultForSystemLocale("fr"))
+    }
+
+    @Test
+    fun preconfiguredDefaultsPointToSiliconFlowHunyuanAndGitHubUpdater() {
+        val defaults = AppSettings()
+        assertEquals(EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE, defaults.engineMode)
+        assertEquals(AppLanguage.AUTO, defaults.sourceLanguage)
+        assertEquals(AppLanguage.defaultForSystemLocale(), defaults.targetLanguage)
+        assertEquals("https://api.siliconflow.cn/v1", defaults.apiBaseUrl)
+        assertEquals("tencent/Hunyuan-MT-7B", defaults.apiModel)
+        assertEquals("daniubidani-debug/TogetherSub", defaults.updateRepo)
+        assertEquals(true, defaults.autoCheckUpdates)
+    }
+
+    @Test
+    fun siliconFlowCandidateListIncludesFreeBackupsWithoutDuplicates() {
+        val list = TranslationCoordinator.buildCandidateModels(
+            baseUrl = "https://api.siliconflow.cn/v1",
+            primaryModel = "Qwen/Qwen2.5-7B-Instruct"
+        )
+        assertEquals(
+            listOf(
+                "Qwen/Qwen2.5-7B-Instruct",
+                "tencent/Hunyuan-MT-7B",
+                "THUDM/GLM-4-9B-0414"
+            ),
+            list
+        )
+    }
+}

@@ -1,0 +1,305 @@
+package com.togethersub.app.service
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.os.Build
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import com.togethersub.app.model.AppSettings
+import com.togethersub.app.model.IntRect
+import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.model.SubtitlePosition
+import com.togethersub.app.ui.i18n.AppI18n
+import kotlin.math.roundToInt
+
+class OverlayController(
+    private val context: Context,
+    private val windowManager: WindowManager,
+    private val onCaptureRectCommitted: (isLandscape: Boolean, rect: NormalizedRect) -> Unit,
+    private val onSubtitlePosCommitted: (isLandscape: Boolean, pos: SubtitlePosition) -> Unit,
+    private val onTogglePause: () -> Unit,
+    private val onToggleLock: () -> Unit,
+    private val onToggleBorder: () -> Unit,
+    private val onOpenApp: () -> Unit,
+    private val onStopService: () -> Unit
+) {
+    private var screenWidth = 1080
+    private var screenHeight = 1920
+    private var isLandscape = false
+
+    private var captureView: CaptureRegionView? = null
+    private var captureParams: WindowManager.LayoutParams? = null
+
+    private var subtitleView: SubtitleBarView? = null
+    private var subtitleParams: WindowManager.LayoutParams? = null
+
+    private var dockView: FloatingDockView? = null
+    private var dockParams: WindowManager.LayoutParams? = null
+
+    private var isShowing = false
+
+    fun show(initialWidth: Int, initialHeight: Int, settings: AppSettings) {
+        screenWidth = initialWidth
+        screenHeight = initialHeight
+        isLandscape = initialWidth > initialHeight
+
+        if (isShowing) {
+            applySettings(settings)
+            return
+        }
+
+        val cRect = activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
+        val cParams = createBaseOverlayParams(
+            x = cRect.left,
+            y = cRect.top,
+            width = cRect.width,
+            height = cRect.height,
+            touchable = !settings.overlayLocked
+        )
+        val initialStrings = AppI18n.forSetting(settings.uiLanguage)
+        val cView = CaptureRegionView(
+            context = context,
+            onBoundsChanged = { l, t, r, b ->
+                cParams.x = l
+                cParams.y = t
+                cParams.width = (r - l).coerceAtLeast(100)
+                cParams.height = (b - t).coerceAtLeast(48)
+                safeUpdateView(captureView, cParams)
+            },
+            onDragFinished = { l, t, r, b ->
+                val norm = NormalizedRect.fromPixelBounds(l, t, r, b, screenWidth, screenHeight)
+                onCaptureRectCommitted(isLandscape, norm)
+            }
+        ).apply {
+            updateScreenSize(screenWidth, screenHeight)
+            syncLayoutState(cRect.left, cRect.top, cRect.width, cRect.height)
+            hintLabel = initialStrings.overlayBoxHint
+            isLocked = settings.overlayLocked
+            isBorderHidden = settings.borderHidden
+        }
+
+        val subPos = activeSubtitlePos(settings)
+        val sWidth = (screenWidth * 0.90f).roundToInt()
+        val sX = ((screenWidth * subPos.centerXFraction) - sWidth / 2f).roundToInt()
+            .coerceIn(0, (screenWidth - sWidth).coerceAtLeast(0))
+        val sY = (screenHeight * subPos.topYFraction).roundToInt()
+            .coerceIn(0, (screenHeight - 120).coerceAtLeast(0))
+
+        val sParams = createBaseOverlayParams(
+            x = sX,
+            y = sY,
+            width = WindowManager.LayoutParams.WRAP_CONTENT,
+            height = WindowManager.LayoutParams.WRAP_CONTENT,
+            touchable = !settings.overlayLocked
+        )
+        val sView = SubtitleBarView(
+            context = context,
+            onPositionMoving = { x, y ->
+                sParams.x = x
+                sParams.y = y
+                safeUpdateView(subtitleView, sParams)
+            },
+            onPositionCommitted = { x, y ->
+                val centerFrac = (x + (subtitleView?.width ?: sWidth) / 2f) / screenWidth.toFloat()
+                val topFrac = y.toFloat() / screenHeight.toFloat()
+                onSubtitlePosCommitted(isLandscape, SubtitlePosition(centerFrac, topFrac).clamped())
+            }
+        ).apply {
+            updateScreenSize(screenWidth, screenHeight)
+            syncCoordinates(sX, sY)
+            applyStyle(settings)
+        }
+
+        val dX = (16f * context.resources.displayMetrics.density).roundToInt()
+        val dY = (screenHeight * 0.16f).roundToInt()
+        val dParams = createBaseOverlayParams(
+            x = dX,
+            y = dY,
+            width = WindowManager.LayoutParams.WRAP_CONTENT,
+            height = WindowManager.LayoutParams.WRAP_CONTENT,
+            touchable = true
+        )
+        val dView = FloatingDockView(
+            context = context,
+            onMove = { x, y ->
+                dParams.x = x
+                dParams.y = y
+                safeUpdateView(dockView, dParams)
+            },
+            onTogglePause = onTogglePause,
+            onToggleLock = onToggleLock,
+            onToggleBorder = onToggleBorder,
+            onOpenApp = onOpenApp,
+            onStopService = onStopService
+        ).apply {
+            updateScreenSize(screenWidth, screenHeight)
+            syncPosition(dX, dY)
+            updateStates(false, settings.overlayLocked, settings.borderHidden, initialStrings)
+        }
+
+        captureView = cView
+        captureParams = cParams
+        subtitleView = sView
+        subtitleParams = sParams
+        dockView = dView
+        dockParams = dParams
+
+        windowManager.addView(cView, cParams)
+        windowManager.addView(sView, sParams)
+        windowManager.addView(dView, dParams)
+        isShowing = true
+    }
+
+    fun onScreenSizeChanged(width: Int, height: Int, settings: AppSettings) {
+        if (!isShowing) return
+        screenWidth = width
+        screenHeight = height
+        isLandscape = width > height
+
+        captureView?.updateScreenSize(width, height)
+        subtitleView?.updateScreenSize(width, height)
+        dockView?.updateScreenSize(width, height)
+
+        val cRect = activeNormalizedCaptureRect(settings).toPixelBounds(width, height)
+        captureParams?.let { cp ->
+            cp.x = cRect.left
+            cp.y = cRect.top
+            cp.width = cRect.width
+            cp.height = cRect.height
+            captureView?.syncLayoutState(cRect.left, cRect.top, cRect.width, cRect.height)
+            safeUpdateView(captureView, cp)
+        }
+
+        val subPos = activeSubtitlePos(settings)
+        subtitleParams?.let { sp ->
+            val approxW = (subtitleView?.width ?: (width * 0.8f).roundToInt())
+            val sx = ((width * subPos.centerXFraction) - approxW / 2f).roundToInt()
+                .coerceIn(0, (width - approxW).coerceAtLeast(0))
+            val sy = (height * subPos.topYFraction).roundToInt()
+                .coerceIn(0, (height - 100).coerceAtLeast(0))
+            sp.x = sx
+            sp.y = sy
+            subtitleView?.syncCoordinates(sx, sy)
+            safeUpdateView(subtitleView, sp)
+        }
+    }
+
+    fun applySettings(settings: AppSettings, isPaused: Boolean = false) {
+        if (!isShowing) return
+        val strings = AppI18n.forSetting(settings.uiLanguage)
+
+        captureView?.hintLabel = strings.overlayBoxHint
+        captureView?.isLocked = settings.overlayLocked
+        captureView?.isBorderHidden = settings.borderHidden
+        captureParams?.let { cp ->
+            cp.flags = buildFlags(touchable = !settings.overlayLocked)
+            safeUpdateView(captureView, cp)
+        }
+
+        subtitleView?.applyStyle(settings)
+        subtitleParams?.let { sp ->
+            sp.flags = buildFlags(touchable = !settings.overlayLocked)
+            safeUpdateView(subtitleView, sp)
+        }
+
+        dockView?.updateStates(isPaused, settings.overlayLocked, settings.borderHidden, strings)
+    }
+
+    fun updateSubtitle(text: String, isPaused: Boolean) {
+        subtitleView?.updateSubtitle(text, isPaused)
+    }
+
+    fun getActiveCapturePixelRect(settings: AppSettings): IntRect {
+        val cv = captureView
+        if (cv != null && cv.isAttachedToWindow && cv.width > 0 && cv.height > 0) {
+            val loc = IntArray(2)
+            cv.getLocationOnScreen(loc)
+            return IntRect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height)
+        }
+        val cp = captureParams
+        return if (cp != null && cp.width > 0 && cp.height > 0) {
+            IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
+        } else {
+            activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
+        }
+    }
+
+    fun getSelfOverlayRects(): List<IntRect> {
+        val list = mutableListOf<IntRect>()
+        val loc = IntArray(2)
+        subtitleView?.let { v ->
+            if (v.isAttachedToWindow && v.visibility == View.VISIBLE && v.width > 0 && v.height > 0) {
+                v.getLocationOnScreen(loc)
+                list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
+            }
+        }
+        dockView?.let { v ->
+            if (v.isAttachedToWindow && v.visibility == View.VISIBLE && v.width > 0 && v.height > 0) {
+                v.getLocationOnScreen(loc)
+                list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
+            }
+        }
+        return list
+    }
+
+    fun hide() {
+        if (!isShowing) return
+        listOf(captureView, subtitleView, dockView).forEach { v ->
+            if (v != null) runCatching { windowManager.removeViewImmediate(v) }
+        }
+        captureView = null
+        subtitleView = null
+        dockView = null
+        isShowing = false
+    }
+
+    private fun activeNormalizedCaptureRect(settings: AppSettings): NormalizedRect {
+        return if (isLandscape) settings.landscapeCaptureRect else settings.portraitCaptureRect
+    }
+
+    private fun activeSubtitlePos(settings: AppSettings): SubtitlePosition {
+        return if (isLandscape) settings.landscapeSubtitlePos else settings.portraitSubtitlePos
+    }
+
+    private fun createBaseOverlayParams(
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        touchable: Boolean
+    ): WindowManager.LayoutParams {
+        return WindowManager.LayoutParams(
+            width,
+            height,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            buildFlags(touchable),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
+    private fun buildFlags(touchable: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (!touchable) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        return flags
+    }
+
+    private fun safeUpdateView(view: View?, params: WindowManager.LayoutParams) {
+        if (view != null && view.isAttachedToWindow) {
+            runCatching { windowManager.updateViewLayout(view, params) }
+        }
+    }
+}

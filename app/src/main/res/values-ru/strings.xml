@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">TogetherSub Субтитры</string>
+    <string name="notif_channel_name">Служба перевода субтитров</string>
+    <string name="notif_channel_desc">Экранный перевод субтитров поверх Togetherly и видеоплееров</string>
+    <string name="notif_title">TogetherSub работает</string>
+    <string name="notif_text">Нажмите, чтобы открыть, или используйте кнопки паузы и остановки</string>
+</resources>
