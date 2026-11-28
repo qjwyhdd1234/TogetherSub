@@ -217,6 +217,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 landscapeCaptureRect = NormalizedRect.DEFAULT_LANDSCAPE,
                 portraitSubtitlePos = SubtitlePosition.DEFAULT_PORTRAIT,
                 landscapeSubtitlePos = SubtitlePosition.DEFAULT_LANDSCAPE,
+                anchorSubtitleAbove = true,
                 overlayLocked = false,
                 borderHidden = false
             )

@@ -124,6 +124,44 @@ data class SubtitlePosition(
         // Placed just beneath the portrait Togetherly video viewport by default
         val DEFAULT_PORTRAIT = SubtitlePosition(0.5f, 0.43f)
         val DEFAULT_LANDSCAPE = SubtitlePosition(0.5f, 0.67f)
+
+        /**
+         * Places the translated subtitle bar centered right above [captureRect] so its bottom edge
+         * stays clear of the original subtitles even when wrapping to 2-3 lines. Falls back just
+         * below [captureRect] if there is not enough room near the top edge of the screen.
+         */
+        fun computeAnchoredOrigin(
+            captureRect: IntRect,
+            subtitleWidth: Int,
+            subtitleHeight: Int,
+            screenWidth: Int,
+            screenHeight: Int,
+            gapPx: Int,
+            edgeMarginPx: Int
+        ): Pair<Int, Int> {
+            val safeW = subtitleWidth.coerceAtLeast(1)
+            val safeH = subtitleHeight.coerceAtLeast(1)
+            val maxX = (screenWidth - safeW).coerceAtLeast(0)
+            val maxY = (screenHeight - safeH).coerceAtLeast(0)
+
+            val centerX = (captureRect.left + captureRect.right) / 2f
+            val x = (centerX - safeW / 2f).roundToInt().coerceIn(0, maxX)
+
+            val aboveTop = captureRect.top - gapPx - safeH
+            val minTop = edgeMarginPx.coerceAtMost(maxY)
+            val y = if (aboveTop >= minTop) {
+                aboveTop.coerceIn(0, maxY)
+            } else {
+                val belowTop = captureRect.bottom + gapPx
+                val bottomLimit = (screenHeight - edgeMarginPx).coerceAtLeast(safeH)
+                if (belowTop + safeH <= bottomLimit) {
+                    belowTop.coerceIn(0, maxY)
+                } else {
+                    aboveTop.coerceIn(0, maxY)
+                }
+            }
+            return x to y
+        }
     }
 }
 
@@ -150,6 +188,7 @@ data class AppSettings(
     val landscapeCaptureRect: NormalizedRect = NormalizedRect.DEFAULT_LANDSCAPE,
     val portraitSubtitlePos: SubtitlePosition = SubtitlePosition.DEFAULT_PORTRAIT,
     val landscapeSubtitlePos: SubtitlePosition = SubtitlePosition.DEFAULT_LANDSCAPE,
+    val anchorSubtitleAbove: Boolean = true,
     val overlayLocked: Boolean = false,
     val borderHidden: Boolean = false,
     val updateRepo: String = DEFAULT_UPDATE_REPO,

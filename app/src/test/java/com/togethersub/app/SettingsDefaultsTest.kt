@@ -27,6 +27,7 @@ class SettingsDefaultsTest {
         assertEquals("tencent/Hunyuan-MT-7B", defaults.apiModel)
         assertEquals("https://gitcode.com/qjwyhdd/TogetherSub", defaults.updateRepo)
         assertEquals(true, defaults.autoCheckUpdates)
+        assertEquals(true, defaults.anchorSubtitleAbove)
     }
 
     @Test

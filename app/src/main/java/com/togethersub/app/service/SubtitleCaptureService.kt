@@ -96,8 +96,9 @@ class SubtitleCaptureService : Service() {
             onSubtitlePosCommitted = { isLandscape, pos ->
                 serviceScope.launch {
                     container.settingsRepository.updateSettings { prev ->
-                        if (isLandscape) prev.copy(landscapeSubtitlePos = pos)
-                        else prev.copy(portraitSubtitlePos = pos)
+                        val detached = prev.copy(anchorSubtitleAbove = false)
+                        if (isLandscape) detached.copy(landscapeSubtitlePos = pos)
+                        else detached.copy(portraitSubtitlePos = pos)
                     }
                 }
             },

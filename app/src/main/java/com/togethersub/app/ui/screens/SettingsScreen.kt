@@ -240,6 +240,27 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.anchorAboveTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.anchorAboveSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.anchorSubtitleAbove,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(anchorSubtitleAbove = checked) }
+                        }
+                    )
+                }
             }
         }
 

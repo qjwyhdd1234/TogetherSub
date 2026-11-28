@@ -37,12 +37,14 @@ class OverlayController(
     private var dockView: FloatingDockView? = null
     private var dockParams: WindowManager.LayoutParams? = null
 
+    private var currentSettings: AppSettings = AppSettings()
     private var isShowing = false
 
     fun show(initialWidth: Int, initialHeight: Int, settings: AppSettings) {
         screenWidth = initialWidth
         screenHeight = initialHeight
         isLandscape = initialWidth > initialHeight
+        currentSettings = settings
 
         if (isShowing) {
             applySettings(settings)
@@ -66,6 +68,11 @@ class OverlayController(
                 cParams.width = (r - l).coerceAtLeast(100)
                 cParams.height = (b - t).coerceAtLeast(48)
                 safeUpdateView(captureView, cParams)
+                if (currentSettings.anchorSubtitleAbove) {
+                    repositionSubtitleAboveCapture(
+                        IntRect(l, t, l + cParams.width, t + cParams.height)
+                    )
+                }
             },
             onDragFinished = { l, t, r, b ->
                 val norm = NormalizedRect.fromPixelBounds(l, t, r, b, screenWidth, screenHeight)
@@ -79,12 +86,27 @@ class OverlayController(
             isBorderHidden = settings.borderHidden
         }
 
-        val subPos = activeSubtitlePos(settings)
-        val sWidth = (screenWidth * 0.90f).roundToInt()
-        val sX = ((screenWidth * subPos.centerXFraction) - sWidth / 2f).roundToInt()
-            .coerceIn(0, (screenWidth - sWidth).coerceAtLeast(0))
-        val sY = (screenHeight * subPos.topYFraction).roundToInt()
-            .coerceIn(0, (screenHeight - 120).coerceAtLeast(0))
+        val approxW = (screenWidth * 0.85f).roundToInt()
+        val approxH = (48f * context.resources.displayMetrics.density).roundToInt()
+        val (sX, sY) = if (settings.anchorSubtitleAbove) {
+            SubtitlePosition.computeAnchoredOrigin(
+                captureRect = cRect,
+                subtitleWidth = approxW,
+                subtitleHeight = approxH,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight,
+                gapPx = anchorGapPx(),
+                edgeMarginPx = edgeMarginPx()
+            )
+        } else {
+            val subPos = activeSubtitlePos(settings)
+            val sWidth = (screenWidth * 0.90f).roundToInt()
+            val x = ((screenWidth * subPos.centerXFraction) - sWidth / 2f).roundToInt()
+                .coerceIn(0, (screenWidth - sWidth).coerceAtLeast(0))
+            val y = (screenHeight * subPos.topYFraction).roundToInt()
+                .coerceIn(0, (screenHeight - 120).coerceAtLeast(0))
+            x to y
+        }
 
         val sParams = createBaseOverlayParams(
             x = sX,
@@ -101,7 +123,7 @@ class OverlayController(
                 safeUpdateView(subtitleView, sParams)
             },
             onPositionCommitted = { x, y ->
-                val centerFrac = (x + (subtitleView?.width ?: sWidth) / 2f) / screenWidth.toFloat()
+                val centerFrac = (x + (subtitleView?.width ?: approxW) / 2f) / screenWidth.toFloat()
                 val topFrac = y.toFloat() / screenHeight.toFloat()
                 onSubtitlePosCommitted(isLandscape, SubtitlePosition(centerFrac, topFrac).clamped())
             }
@@ -109,6 +131,11 @@ class OverlayController(
             updateScreenSize(screenWidth, screenHeight)
             syncCoordinates(sX, sY)
             applyStyle(settings)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (currentSettings.anchorSubtitleAbove && width > 0 && height > 0) {
+                    repositionSubtitleAboveCapture(currentCaptureRectForAnchor(currentSettings))
+                }
+            }
         }
 
         val dX = (16f * context.resources.displayMetrics.density).roundToInt()
@@ -156,6 +183,7 @@ class OverlayController(
         screenWidth = width
         screenHeight = height
         isLandscape = width > height
+        currentSettings = settings
 
         captureView?.updateScreenSize(width, height)
         subtitleView?.updateScreenSize(width, height)
@@ -171,22 +199,27 @@ class OverlayController(
             safeUpdateView(captureView, cp)
         }
 
-        val subPos = activeSubtitlePos(settings)
-        subtitleParams?.let { sp ->
-            val approxW = (subtitleView?.width ?: (width * 0.8f).roundToInt())
-            val sx = ((width * subPos.centerXFraction) - approxW / 2f).roundToInt()
-                .coerceIn(0, (width - approxW).coerceAtLeast(0))
-            val sy = (height * subPos.topYFraction).roundToInt()
-                .coerceIn(0, (height - 100).coerceAtLeast(0))
-            sp.x = sx
-            sp.y = sy
-            subtitleView?.syncCoordinates(sx, sy)
-            safeUpdateView(subtitleView, sp)
+        if (settings.anchorSubtitleAbove) {
+            repositionSubtitleAboveCapture(cRect)
+        } else {
+            val subPos = activeSubtitlePos(settings)
+            subtitleParams?.let { sp ->
+                val approxW = (subtitleView?.width ?: (width * 0.8f).roundToInt())
+                val sx = ((width * subPos.centerXFraction) - approxW / 2f).roundToInt()
+                    .coerceIn(0, (width - approxW).coerceAtLeast(0))
+                val sy = (height * subPos.topYFraction).roundToInt()
+                    .coerceIn(0, (height - 100).coerceAtLeast(0))
+                sp.x = sx
+                sp.y = sy
+                subtitleView?.syncCoordinates(sx, sy)
+                safeUpdateView(subtitleView, sp)
+            }
         }
     }
 
     fun applySettings(settings: AppSettings, isPaused: Boolean = false) {
         if (!isShowing) return
+        currentSettings = settings
         val strings = AppI18n.forSetting(settings.uiLanguage)
 
         captureView?.hintLabel = strings.overlayBoxHint
@@ -201,6 +234,10 @@ class OverlayController(
         subtitleParams?.let { sp ->
             sp.flags = buildFlags(touchable = !settings.overlayLocked)
             safeUpdateView(subtitleView, sp)
+        }
+
+        if (settings.anchorSubtitleAbove) {
+            repositionSubtitleAboveCapture(currentCaptureRectForAnchor(settings))
         }
 
         dockView?.updateStates(isPaused, settings.overlayLocked, settings.borderHidden, strings)
@@ -253,6 +290,41 @@ class OverlayController(
         dockView = null
         isShowing = false
     }
+
+    private fun currentCaptureRectForAnchor(settings: AppSettings): IntRect {
+        val cp = captureParams
+        return if (cp != null && cp.width > 0 && cp.height > 0) {
+            IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
+        } else {
+            activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
+        }
+    }
+
+    private fun repositionSubtitleAboveCapture(captureRect: IntRect) {
+        val sv = subtitleView ?: return
+        val sp = subtitleParams ?: return
+        val measuredW = sv.width.takeIf { it > 0 } ?: (screenWidth * 0.85f).roundToInt()
+        val measuredH = sv.height.takeIf { it > 0 } ?: (48f * context.resources.displayMetrics.density).roundToInt()
+        val (newX, newY) = SubtitlePosition.computeAnchoredOrigin(
+            captureRect = captureRect,
+            subtitleWidth = measuredW,
+            subtitleHeight = measuredH,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            gapPx = anchorGapPx(),
+            edgeMarginPx = edgeMarginPx()
+        )
+        sv.syncCoordinates(newX, newY)
+        if (sp.x != newX || sp.y != newY) {
+            sp.x = newX
+            sp.y = newY
+            safeUpdateView(sv, sp)
+        }
+    }
+
+    private fun anchorGapPx(): Int = (8f * context.resources.displayMetrics.density).roundToInt()
+
+    private fun edgeMarginPx(): Int = (8f * context.resources.displayMetrics.density).roundToInt()
 
     private fun activeNormalizedCaptureRect(settings: AppSettings): NormalizedRect {
         return if (isLandscape) settings.landscapeCaptureRect else settings.portraitCaptureRect

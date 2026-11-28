@@ -9,11 +9,13 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.TextView
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.ui.i18n.AppI18n
 import com.togethersub.app.ui.i18n.UiStrings
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -28,6 +30,7 @@ class SubtitleBarView(
 ) : FrameLayout(context) {
 
     private val density = resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var screenWidth = resources.displayMetrics.widthPixels
     private var screenHeight = resources.displayMetrics.heightPixels
 
@@ -37,6 +40,7 @@ class SubtitleBarView(
     private var downRawY = 0f
     private var startX = 0
     private var startY = 0
+    private var didDragMove = false
 
     var isLocked: Boolean = false
     private var uiStrings: UiStrings = AppI18n.ZH
@@ -125,11 +129,16 @@ class SubtitleBarView(
                 downRawY = event.rawY
                 startX = currentX
                 startY = currentY
+                didDragMove = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = (event.rawX - downRawX).roundToInt()
                 val dy = (event.rawY - downRawY).roundToInt()
+                if (!didDragMove && abs(dx) < touchSlop && abs(dy) < touchSlop) {
+                    return true
+                }
+                didDragMove = true
                 val maxW = (screenWidth - width).coerceAtLeast(0)
                 val maxH = (screenHeight - height).coerceAtLeast(0)
                 currentX = (startX + dx).coerceIn(0, maxW)
@@ -138,7 +147,10 @@ class SubtitleBarView(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                onPositionCommitted(currentX, currentY)
+                if (didDragMove) {
+                    didDragMove = false
+                    onPositionCommitted(currentX, currentY)
+                }
                 return true
             }
         }

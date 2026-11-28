@@ -46,6 +46,7 @@ class SettingsRepository(private val context: Context) {
         val LANDSCAPE_RECT = stringPreferencesKey("landscape_rect")
         val PORTRAIT_SUB_POS = stringPreferencesKey("portrait_sub_pos")
         val LANDSCAPE_SUB_POS = stringPreferencesKey("landscape_sub_pos")
+        val ANCHOR_SUBTITLE_ABOVE = booleanPreferencesKey("anchor_subtitle_above")
         val OVERLAY_LOCKED = booleanPreferencesKey("overlay_locked")
         val BORDER_HIDDEN = booleanPreferencesKey("border_hidden")
         val UPDATE_REPO = stringPreferencesKey("update_repo")
@@ -80,6 +81,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.LANDSCAPE_RECT] = serializeRect(updated.landscapeCaptureRect.clamped())
             prefs[Keys.PORTRAIT_SUB_POS] = serializePos(updated.portraitSubtitlePos.clamped())
             prefs[Keys.LANDSCAPE_SUB_POS] = serializePos(updated.landscapeSubtitlePos.clamped())
+            prefs[Keys.ANCHOR_SUBTITLE_ABOVE] = updated.anchorSubtitleAbove
             prefs[Keys.OVERLAY_LOCKED] = updated.overlayLocked
             prefs[Keys.BORDER_HIDDEN] = updated.borderHidden
             prefs[Keys.UPDATE_REPO] = updated.updateRepo
@@ -132,6 +134,7 @@ class SettingsRepository(private val context: Context) {
             landscapeCaptureRect = parseRect(prefs[Keys.LANDSCAPE_RECT]) ?: NormalizedRect.DEFAULT_LANDSCAPE,
             portraitSubtitlePos = parsePos(prefs[Keys.PORTRAIT_SUB_POS]) ?: SubtitlePosition.DEFAULT_PORTRAIT,
             landscapeSubtitlePos = parsePos(prefs[Keys.LANDSCAPE_SUB_POS]) ?: SubtitlePosition.DEFAULT_LANDSCAPE,
+            anchorSubtitleAbove = prefs[Keys.ANCHOR_SUBTITLE_ABOVE] ?: true,
             overlayLocked = prefs[Keys.OVERLAY_LOCKED] ?: false,
             borderHidden = prefs[Keys.BORDER_HIDDEN] ?: false,
             updateRepo = resolvedUpdateRepo,

@@ -2,6 +2,7 @@ package com.togethersub.app
 
 import com.togethersub.app.model.IntRect
 import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.model.SubtitlePosition
 import com.togethersub.app.ocr.ImagePreprocessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,5 +64,52 @@ class NormalizedRectTest {
         val normal = FloatArray(100) { 0.01f }.also { it[50] = 0.85f }
         assertTrue(ImagePreprocessor.isMostlyBlackFrame(black))
         assertFalse(ImagePreprocessor.isMostlyBlackFrame(normal))
+    }
+
+    @Test
+    fun placesTranslatedSubtitleAboveCaptureBoxWithoutOverlapEvenWhenMultiline() {
+        val capture = IntRect(left = 80, top = 1600, right = 1000, bottom = 1780)
+        val (x1, y1) = SubtitlePosition.computeAnchoredOrigin(
+            captureRect = capture,
+            subtitleWidth = 800,
+            subtitleHeight = 100,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            gapPx = 20,
+            edgeMarginPx = 20
+        )
+        assertEquals(140, x1) // centered over [80..1000] (center 540 - 400)
+        assertEquals(1480, y1)
+        assertEquals(1580, y1 + 100) // 20px above capture.top
+
+        // Multi-line growth expands upward cleanly instead of covering original subtitles
+        val (x2, y2) = SubtitlePosition.computeAnchoredOrigin(
+            captureRect = capture,
+            subtitleWidth = 800,
+            subtitleHeight = 220,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            gapPx = 20,
+            edgeMarginPx = 20
+        )
+        assertEquals(140, x2)
+        assertEquals(1360, y2)
+        assertEquals(1580, y2 + 220)
+    }
+
+    @Test
+    fun flipsBelowCaptureBoxNearTopEdgeAndClampsHorizontally() {
+        val topEdgeCapture = IntRect(left = 0, top = 40, right = 300, bottom = 180)
+        val (x, y) = SubtitlePosition.computeAnchoredOrigin(
+            captureRect = topEdgeCapture,
+            subtitleWidth = 600,
+            subtitleHeight = 120,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            gapPx = 20,
+            edgeMarginPx = 20
+        )
+        assertEquals(0, x) // clamped to left edge
+        assertEquals(200, y) // 180 + 20 below capture box
     }
 }
