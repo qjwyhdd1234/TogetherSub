@@ -1,6 +1,7 @@
 package com.togethersub.app
 
 import com.togethersub.app.updater.AppUpdater
+import com.togethersub.app.updater.UpdateSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +9,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppUpdaterTest {
+
+    @Test
+    fun parsesGitCodeGitHubAndManifestUpdateSources() {
+        assertEquals(
+            UpdateSource.GitCode("qjwyhdd/TogetherSub", null),
+            AppUpdater.parseUpdateSource("https://gitcode.com/qjwyhdd/TogetherSub")
+        )
+        assertEquals(
+            UpdateSource.GitCode("qjwyhdd/TogetherSub", null),
+            AppUpdater.parseUpdateSource("https://gitcode.com/qjwyhdd/TogetherSub.git/")
+        )
+        assertEquals(
+            UpdateSource.GitCode("qjwyhdd/TogetherSub", null),
+            AppUpdater.parseUpdateSource("gitcode:qjwyhdd/TogetherSub")
+        )
+        assertEquals(
+            UpdateSource.GitCode(
+                "qjwyhdd/TogetherSub",
+                "https://api.gitcode.com/api/v5/repos/qjwyhdd/TogetherSub/releases/latest"
+            ),
+            AppUpdater.parseUpdateSource("https://api.gitcode.com/api/v5/repos/qjwyhdd/TogetherSub/releases/latest")
+        )
+        assertEquals(
+            UpdateSource.DirectManifest("https://example.com/version.json?t=1"),
+            AppUpdater.parseUpdateSource("https://example.com/version.json?t=1")
+        )
+        assertEquals(
+            UpdateSource.GitHub("a/b"),
+            AppUpdater.parseUpdateSource("a/b")
+        )
+        assertNull(AppUpdater.parseUpdateSource(""))
+    }
 
     @Test
     fun normalizesGitHubRepoSlugsAndUrls() {

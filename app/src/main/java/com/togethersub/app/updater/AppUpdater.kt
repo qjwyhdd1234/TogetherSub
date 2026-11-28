@@ -22,17 +22,18 @@ data class RemoteVersionManifest(
 )
 
 @Serializable
-private data class GitHubAssetDto(
+private data class ReleaseAssetDto(
     val name: String = "",
-    val browser_download_url: String = ""
+    val browser_download_url: String = "",
+    val type: String = ""
 )
 
 @Serializable
-private data class GitHubReleaseDto(
+private data class ReleaseApiDto(
     val tag_name: String = "",
     val name: String = "",
     val body: String = "",
-    val assets: List<GitHubAssetDto> = emptyList()
+    val assets: List<ReleaseAssetDto> = emptyList()
 )
 
 data class SemVer(
@@ -53,6 +54,12 @@ data class UpdateInfo(
     val apkUrl: String,
     val changelog: String
 )
+
+sealed interface UpdateSource {
+    data class DirectManifest(val url: String) : UpdateSource
+    data class GitCode(val slug: String, val directApiUrl: String? = null) : UpdateSource
+    data class GitHub(val slug: String) : UpdateSource
+}
 
 sealed interface UpdateCheckResult {
     data class Available(val info: UpdateInfo) : UpdateCheckResult
@@ -76,34 +83,67 @@ class AppUpdater(
         currentVersionCode: Int,
         currentVersionName: String
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val trimmed = repoOrManifestInput.trim()
-        if (trimmed.isEmpty()) {
-            return@withContext UpdateCheckResult.Error("未配置更新仓库")
-        }
+        val source = parseUpdateSource(repoOrManifestInput)
+            ?: return@withContext UpdateCheckResult.Error("请配置 GitCode / GitHub 仓库或更新清单地址")
 
-        // Direct custom JSON manifest URL support
-        if (trimmed.startsWith("http", ignoreCase = true) && trimmed.endsWith(".json", ignoreCase = true)) {
-            val manifest = fetchManifestJson(trimmed)
-                ?: return@withContext UpdateCheckResult.Error("无法读取更新配置文件")
-            return@withContext evaluateCandidate(
-                remoteName = manifest.versionName,
-                remoteCode = manifest.versionCode,
-                apkUrl = manifest.apkUrl,
-                changelog = manifest.changelog,
+        when (source) {
+            is UpdateSource.DirectManifest -> {
+                val manifest = fetchManifestJson(source.url)
+                    ?: return@withContext UpdateCheckResult.Error("无法读取更新配置文件")
+                evaluateCandidate(
+                    remoteName = manifest.versionName,
+                    remoteCode = manifest.versionCode,
+                    apkUrl = manifest.apkUrl,
+                    changelog = manifest.changelog,
+                    currentVersionCode = currentVersionCode,
+                    currentVersionName = currentVersionName
+                )
+            }
+            is UpdateSource.GitCode -> checkViaGitCodeApi(
+                slug = source.slug,
+                directApiUrl = source.directApiUrl,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName
+            )
+            is UpdateSource.GitHub -> checkViaGitHub(
+                slug = source.slug,
+                mirrorPrefix = mirrorPrefix,
                 currentVersionCode = currentVersionCode,
                 currentVersionName = currentVersionName
             )
         }
+    }
 
-        val slug = normalizeRepoSlug(trimmed)
-            ?: return@withContext UpdateCheckResult.Error("GitHub 仓库格式应为 用户名/仓库名")
+    private fun checkViaGitCodeApi(
+        slug: String,
+        directApiUrl: String?,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): UpdateCheckResult {
+        val apiUrl = directApiUrl ?: "https://api.gitcode.com/api/v5/repos/$slug/releases/latest"
+        val (status, apiRelease) = fetchReleaseApiJson(apiUrl, "application/json")
+        if (status == 404) {
+            return UpdateCheckResult.Error("未找到仓库或尚未发布 Release ($slug)", notFound = true)
+        }
+        if (apiRelease == null) {
+            return UpdateCheckResult.Error("检查 GitCode 更新失败，请检查网络")
+        }
+        return evaluateApiRelease(apiRelease, currentVersionCode, currentVersionName)
+            ?: UpdateCheckResult.Error("尚未在 Release 中发现 APK 安装包 ($slug)", notFound = true)
+    }
 
+    private fun checkViaGitHub(
+        slug: String,
+        mirrorPrefix: String,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): UpdateCheckResult {
         // Strategy 1: Direct Release version.json (bypasses api.github.com 60 req/hr IP rate limit)
         val manifestUrl = "https://github.com/$slug/releases/latest/download/version.json"
         for (url in buildCandidateDownloadUrls(manifestUrl, mirrorPrefix)) {
             fetchManifestJson(url)?.let { m ->
                 if (m.apkUrl.isNotBlank()) {
-                    return@withContext evaluateCandidate(
+                    return evaluateCandidate(
                         remoteName = m.versionName,
                         remoteCode = m.versionCode,
                         apkUrl = m.apkUrl,
@@ -118,7 +158,7 @@ class AppUpdater(
         // Strategy 2: GitHub web latest redirect + expanded_assets HTML (no API rate limit)
         val webResult = checkViaGitHubWebRelease(slug, mirrorPrefix)
         if (webResult is WebProbe.Found) {
-            return@withContext evaluateCandidate(
+            return evaluateCandidate(
                 remoteName = webResult.tagName,
                 remoteCode = null,
                 apkUrl = webResult.apkUrl,
@@ -129,30 +169,61 @@ class AppUpdater(
         }
 
         // Strategy 3: GitHub REST API fallback
-        val apiRelease = fetchGitHubReleaseApi(slug)
+        val (_, apiRelease) = fetchReleaseApiJson(
+            url = "https://api.github.com/repos/$slug/releases/latest",
+            acceptHeader = "application/vnd.github+json"
+        )
         if (apiRelease != null) {
-            val apkAsset = apiRelease.assets.firstOrNull { it.name.endsWith("-release.apk", ignoreCase = true) }
-                ?: apiRelease.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-            if (apkAsset != null && apkAsset.browser_download_url.isNotBlank()) {
-                return@withContext evaluateCandidate(
-                    remoteName = apiRelease.tag_name.ifBlank { apiRelease.name },
-                    remoteCode = null,
-                    apkUrl = apkAsset.browser_download_url,
-                    changelog = apiRelease.body.take(400),
-                    currentVersionCode = currentVersionCode,
-                    currentVersionName = currentVersionName
-                )
-            }
+            evaluateApiRelease(apiRelease, currentVersionCode, currentVersionName)?.let { return it }
         }
 
         if (webResult is WebProbe.NotFound) {
-            return@withContext UpdateCheckResult.Error(
+            return UpdateCheckResult.Error(
                 reason = "未找到仓库或尚未发布 Release ($slug)",
                 notFound = true
             )
         }
 
-        UpdateCheckResult.Error("检查更新失败，请检查网络或配置加速镜像")
+        return UpdateCheckResult.Error("检查更新失败，请检查网络或配置加速镜像")
+    }
+
+    private fun evaluateApiRelease(
+        apiRelease: ReleaseApiDto,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): UpdateCheckResult? {
+        val manifestAsset = apiRelease.assets.firstOrNull {
+            it.name.equals("version.json", ignoreCase = true) && it.browser_download_url.isNotBlank()
+        }
+        if (manifestAsset != null) {
+            fetchManifestJson(manifestAsset.browser_download_url)?.let { m ->
+                if (m.apkUrl.isNotBlank()) {
+                    return evaluateCandidate(
+                        remoteName = m.versionName,
+                        remoteCode = m.versionCode,
+                        apkUrl = m.apkUrl,
+                        changelog = m.changelog,
+                        currentVersionCode = currentVersionCode,
+                        currentVersionName = currentVersionName
+                    )
+                }
+            }
+        }
+
+        val apkAsset = apiRelease.assets.firstOrNull {
+            it.name.endsWith("-release.apk", ignoreCase = true) && it.browser_download_url.isNotBlank()
+        } ?: apiRelease.assets.firstOrNull {
+            it.name.endsWith(".apk", ignoreCase = true) && it.browser_download_url.isNotBlank()
+        } ?: return null
+
+        return evaluateCandidate(
+            remoteName = apiRelease.tag_name.ifBlank { apiRelease.name },
+            remoteCode = null,
+            apkUrl = apkAsset.browser_download_url,
+            changelog = apiRelease.body.take(400),
+            currentVersionCode = currentVersionCode,
+            currentVersionName = currentVersionName
+        )
     }
 
     suspend fun downloadApk(
@@ -284,25 +355,27 @@ class AppUpdater(
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val raw = resp.body?.string().orEmpty()
-                if (!raw.trimStart().startsWith("{")) return null
+                    .trimStart { it.isWhitespace() || it == '\uFEFF' }
+                if (!raw.startsWith("{")) return null
                 json.decodeFromString<RemoteVersionManifest>(raw)
             }
         }.getOrNull()
     }
 
-    private fun fetchGitHubReleaseApi(slug: String): GitHubReleaseDto? {
+    private fun fetchReleaseApiJson(url: String, acceptHeader: String): Pair<Int, ReleaseApiDto?> {
         return runCatching {
             val req = Request.Builder()
-                .url("https://api.github.com/repos/$slug/releases/latest")
-                .header("Accept", "application/vnd.github+json")
+                .url(url)
+                .header("Accept", acceptHeader)
                 .header("User-Agent", "TogetherSub-Updater")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
+                if (!resp.isSuccessful) return resp.code to null
                 val raw = resp.body?.string().orEmpty()
-                json.decodeFromString<GitHubReleaseDto>(raw)
+                    .trimStart { it.isWhitespace() || it == '\uFEFF' }
+                resp.code to json.decodeFromString<ReleaseApiDto>(raw)
             }
-        }.getOrNull()
+        }.getOrElse { -1 to null }
     }
 
     private fun evaluateCandidate(
@@ -342,15 +415,44 @@ class AppUpdater(
         private val SEMVER_REGEX = Regex("""(\d+)\.(\d+)(?:\.(\d+))?""")
         private val APK_HREF_REGEX = Regex("""href=["']([^"']+\.apk)["']""", RegexOption.IGNORE_CASE)
 
-        fun normalizeRepoSlug(raw: String): String? {
+        fun parseUpdateSource(raw: String): UpdateSource? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+
+            val cleanPath = trimmed.substringBefore('?').substringBefore('#')
+            if (trimmed.startsWith("http", ignoreCase = true) && cleanPath.endsWith(".json", ignoreCase = true)) {
+                return UpdateSource.DirectManifest(trimmed)
+            }
+
+            if (trimmed.startsWith("gitcode:", ignoreCase = true)) {
+                val slug = normalizeRepoSlug(trimmed.substringAfter(':')) ?: return null
+                return UpdateSource.GitCode(slug)
+            }
+
+            if (trimmed.contains("api.gitcode.com/", ignoreCase = true)) {
+                val afterRepos = trimmed.substringAfter("repos/", missingDelimiterValue = "")
+                val slug = normalizeRepoSlug(afterRepos) ?: return null
+                val apiUrl = trimmed.takeIf { it.contains("/releases", ignoreCase = true) }
+                return UpdateSource.GitCode(slug = slug, directApiUrl = apiUrl)
+            }
+
+            if (trimmed.contains("gitcode.com/", ignoreCase = true)) {
+                val slug = normalizeRepoSlug(trimmed, hostMarker = "gitcode.com/") ?: return null
+                return UpdateSource.GitCode(slug = slug)
+            }
+
+            val githubSlug = normalizeRepoSlug(trimmed) ?: return null
+            return UpdateSource.GitHub(githubSlug)
+        }
+
+        fun normalizeRepoSlug(raw: String, hostMarker: String = "github.com/"): String? {
             var s = raw.trim().removeSuffix("/")
             if (s.endsWith(".git", ignoreCase = true)) {
                 s = s.dropLast(4)
             }
-            val marker = "github.com/"
-            val idx = s.indexOf(marker, ignoreCase = true)
+            val idx = s.indexOf(hostMarker, ignoreCase = true)
             if (idx >= 0) {
-                s = s.substring(idx + marker.length)
+                s = s.substring(idx + hostMarker.length)
             }
             val parts = s.split("/").filter { it.isNotBlank() }
             if (parts.size < 2) return null

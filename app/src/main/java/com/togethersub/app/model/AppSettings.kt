@@ -160,6 +160,7 @@ data class AppSettings(
         const val DEFAULT_API_BASE_URL = "https://api.siliconflow.cn/v1"
         const val DEFAULT_API_MODEL = "tencent/Hunyuan-MT-7B"
         val DEFAULT_API_KEY: String get() = BuildConfig.DEFAULT_API_KEY
-        const val DEFAULT_UPDATE_REPO = "daniubidani-debug/TogetherSub"
+        const val LEGACY_GITHUB_UPDATE_REPO = "daniubidani-debug/TogetherSub"
+        const val DEFAULT_UPDATE_REPO = "https://gitcode.com/qjwyhdd/TogetherSub"
     }
 }

@@ -18,14 +18,14 @@ class SettingsDefaultsTest {
     }
 
     @Test
-    fun preconfiguredDefaultsPointToSiliconFlowHunyuanAndGitHubUpdater() {
+    fun preconfiguredDefaultsPointToSiliconFlowHunyuanAndGitCodeUpdater() {
         val defaults = AppSettings()
         assertEquals(EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE, defaults.engineMode)
         assertEquals(AppLanguage.AUTO, defaults.sourceLanguage)
         assertEquals(AppLanguage.defaultForSystemLocale(), defaults.targetLanguage)
         assertEquals("https://api.siliconflow.cn/v1", defaults.apiBaseUrl)
         assertEquals("tencent/Hunyuan-MT-7B", defaults.apiModel)
-        assertEquals("daniubidani-debug/TogetherSub", defaults.updateRepo)
+        assertEquals("https://gitcode.com/qjwyhdd/TogetherSub", defaults.updateRepo)
         assertEquals(true, defaults.autoCheckUpdates)
     }
 

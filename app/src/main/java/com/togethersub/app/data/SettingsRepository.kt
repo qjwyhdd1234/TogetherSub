@@ -98,6 +98,16 @@ class SettingsRepository(private val context: Context) {
             EngineMode.entries.firstOrNull { it.name == raw }
         } ?: EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE
 
+        val rawUpdateRepo = prefs[Keys.UPDATE_REPO]?.trim()
+        val resolvedUpdateRepo = if (
+            rawUpdateRepo.isNullOrEmpty() ||
+            rawUpdateRepo.equals(AppSettings.LEGACY_GITHUB_UPDATE_REPO, ignoreCase = true)
+        ) {
+            AppSettings.DEFAULT_UPDATE_REPO
+        } else {
+            rawUpdateRepo
+        }
+
         return AppSettings(
             uiLanguage = uiLang,
             sourceLanguage = source,
@@ -124,7 +134,7 @@ class SettingsRepository(private val context: Context) {
             landscapeSubtitlePos = parsePos(prefs[Keys.LANDSCAPE_SUB_POS]) ?: SubtitlePosition.DEFAULT_LANDSCAPE,
             overlayLocked = prefs[Keys.OVERLAY_LOCKED] ?: false,
             borderHidden = prefs[Keys.BORDER_HIDDEN] ?: false,
-            updateRepo = prefs[Keys.UPDATE_REPO] ?: AppSettings.DEFAULT_UPDATE_REPO,
+            updateRepo = resolvedUpdateRepo,
             githubMirrorPrefix = prefs[Keys.GITHUB_MIRROR_PREFIX] ?: "",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
         )
