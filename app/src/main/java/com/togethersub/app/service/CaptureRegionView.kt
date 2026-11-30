@@ -63,7 +63,7 @@ class CaptureRegionView(
         }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(10, 91, 124, 250)
+        color = Color.TRANSPARENT
         style = Paint.Style.FILL
     }
 
@@ -115,9 +115,8 @@ class CaptureRegionView(
         super.onDraw(canvas)
         if (isBorderHidden) return
 
-        val pad = 2f * density
+        val pad = 1.5f * density
         val rect = RectF(pad, pad, width - pad, height - pad)
-        canvas.drawRoundRect(rect, 8f * density, 8f * density, fillPaint)
         canvas.drawRoundRect(
             rect,
             8f * density,
@@ -140,10 +139,10 @@ class CaptureRegionView(
             canvas.drawLine(l, b, l + arm, b, cornerPaint)
 
             // Bottom-right resize knob
-            val cx = width - 10f * density
-            val cy = height - 10f * density
-            canvas.drawCircle(cx, cy, 8f * density, handlePaint)
-            canvas.drawCircle(cx, cy, 8f * density, handleStrokePaint)
+            val cx = width - 8f * density
+            val cy = height - 8f * density
+            canvas.drawCircle(cx, cy, 7f * density, handlePaint)
+            canvas.drawCircle(cx, cy, 7f * density, handleStrokePaint)
         }
     }
 

@@ -116,6 +116,10 @@ class TranslationCoordinator(
         )
     }
 
+    fun clearSessionContext() {
+        openAiEngine.clearContext()
+    }
+
     fun close() {
         mlKitEngine.close()
         openAiEngine.clearContext()

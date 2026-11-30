@@ -77,6 +77,7 @@ class SubtitleBarView(
     fun updateScreenSize(width: Int, height: Int) {
         screenWidth = width
         screenHeight = height
+        subtitleTextView.minWidth = (180f * density).roundToInt().coerceAtMost((width * 0.7f).roundToInt())
         subtitleTextView.maxWidth = (width * 0.90f).roundToInt()
     }
 
@@ -98,7 +99,15 @@ class SubtitleBarView(
         )
     }
 
+    private var currentRenderedText: String? = null
+    private var currentRenderedPaused: Boolean? = null
+
     fun updateSubtitle(text: String, isPaused: Boolean) {
+        if (currentRenderedText == text && currentRenderedPaused == isPaused) {
+            return
+        }
+        currentRenderedText = text
+        currentRenderedPaused = isPaused
         when {
             isPaused -> {
                 subtitleTextView.text = uiStrings.overlaySubPaused

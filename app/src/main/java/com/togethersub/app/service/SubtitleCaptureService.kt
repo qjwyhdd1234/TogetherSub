@@ -28,8 +28,10 @@ import androidx.core.app.NotificationCompat
 import com.togethersub.app.MainActivity
 import com.togethersub.app.R
 import com.togethersub.app.TogetherSubApp
+import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.ocr.ImagePreprocessor
+import com.togethersub.app.ocr.OcrOutput
 import com.togethersub.app.ocr.OcrTextPostProcessor
 import com.togethersub.app.ui.i18n.AppI18n
 import kotlinx.coroutines.CoroutineScope
@@ -71,10 +73,17 @@ class SubtitleCaptureService : Service() {
     private var screenDensityDpi = 420
 
     private var lastFrameSignature: FloatArray? = null
-    private var lastRecognizedText: String = ""
+    private var activeSourceText: String = ""
+    private var pendingCandidateText: String = ""
+    private var pendingCandidateLang: AppLanguage? = null
+    private var pendingCandidateEngine: String = ""
+    private var pendingCandidateScore: Double = -1.0
+    private var pendingCandidateSeenAtMs: Long = 0L
+    private var fastConfirmNeeded: Boolean = false
     private var emptyFramesCount = 0
     private var blackFramesCount = 0
     private var lastOcrAttemptAtMs = 0L
+    private var lastPairKey: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -90,7 +99,7 @@ class SubtitleCaptureService : Service() {
                         if (isLandscape) prev.copy(landscapeCaptureRect = rect)
                         else prev.copy(portraitCaptureRect = rect)
                     }
-                    lastFrameSignature = null
+                    resetRecognitionState(clearContext = false)
                 }
             },
             onSubtitlePosCommitted = { isLandscape, pos ->
@@ -171,7 +180,21 @@ class SubtitleCaptureService : Service() {
         refreshScreenMetrics()
         rebuildImageReaderAndResizeDisplay()
         overlayController.onScreenSizeChanged(screenWidth, screenHeight, currentSettings)
+        resetRecognitionState(clearContext = false)
+    }
+
+    private fun resetRecognitionState(clearContext: Boolean) {
         lastFrameSignature = null
+        activeSourceText = ""
+        pendingCandidateText = ""
+        pendingCandidateScore = -1.0
+        fastConfirmNeeded = false
+        emptyFramesCount = 0
+        blackFramesCount = 0
+        lastOcrAttemptAtMs = 0L
+        if (clearContext) {
+            container.translationCoordinator.clearSessionContext()
+        }
     }
 
     private fun startProjectionPipeline(resultCode: Int, resultData: Intent) {
@@ -196,10 +219,17 @@ class SubtitleCaptureService : Service() {
         refreshScreenMetrics()
         createVirtualDisplay(projection)
 
+        resetRecognitionState(clearContext = true)
+        lastPairKey = ""
         settingsJob?.cancel()
         settingsJob = serviceScope.launch {
             container.settingsRepository.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
+                val pairKey = "${settings.sourceLanguage.code}->${settings.targetLanguage.code}->${settings.engineMode.name}"
+                if (lastPairKey.isNotEmpty() && lastPairKey != pairKey) {
+                    resetRecognitionState(clearContext = true)
+                }
+                lastPairKey = pairKey
                 overlayController.show(screenWidth, screenHeight, settings)
                 overlayController.applySettings(settings, isPaused)
                 val manager = getSystemService(NotificationManager::class.java)
@@ -275,7 +305,8 @@ class SubtitleCaptureService : Service() {
                     }
 
                 val elapsed = System.currentTimeMillis() - cycleStart
-                val remaining = (interval - elapsed).coerceAtLeast(60L)
+                val targetDelay = if (fastConfirmNeeded) 180L else interval
+                val remaining = (targetDelay - elapsed).coerceAtLeast(60L)
                 delay(remaining)
             }
         }
@@ -320,8 +351,9 @@ class SubtitleCaptureService : Service() {
                 signature,
                 settings.frameDiffThreshold
             )
-            val idleRetryDue = lastRecognizedText.isEmpty() && (nowMs - lastOcrAttemptAtMs >= 1000L)
-            if (!changed && !idleRetryDue) {
+            val confirmPendingDue = pendingCandidateText.isNotEmpty()
+            val idleRetryDue = activeSourceText.isEmpty() && (nowMs - lastOcrAttemptAtMs >= 900L)
+            if (!changed && !confirmPendingDue && !idleRetryDue) {
                 return
             }
             lastFrameSignature = signature
@@ -337,10 +369,13 @@ class SubtitleCaptureService : Service() {
 
             val ocrOutput = ocrResult.getOrNull()
             if (ocrOutput == null) {
+                pendingCandidateText = ""
+                pendingCandidateScore = -1.0
+                fastConfirmNeeded = false
                 emptyFramesCount++
                 withContext(Dispatchers.Main) {
-                    if (emptyFramesCount >= 3 && lastRecognizedText.isNotEmpty()) {
-                        lastRecognizedText = ""
+                    if (emptyFramesCount >= 3 && activeSourceText.isNotEmpty()) {
+                        activeSourceText = ""
                         overlayController.updateSubtitle("", isPaused)
                         container.updateSubtitleState {
                             it.copy(
@@ -361,22 +396,65 @@ class SubtitleCaptureService : Service() {
 
             emptyFramesCount = 0
 
-            // Skip re-translation if OCR output is nearly identical to the active line
-            if (!ocrOutput.alreadyTranslated &&
-                lastRecognizedText.isNotEmpty() &&
-                OcrTextPostProcessor.similarity(ocrOutput.text, lastRecognizedText) >= 0.92
-            ) {
-                return
-            }
-            lastRecognizedText = ocrOutput.text
+            if (!ocrOutput.alreadyTranslated) {
+                // Keep active subtitle rock-steady against frame-to-frame punctuation or symbol jitter
+                if (activeSourceText.isNotEmpty() &&
+                    OcrTextPostProcessor.isEffectivelySameSubtitle(ocrOutput.text, activeSourceText)
+                ) {
+                    pendingCandidateText = ""
+                    pendingCandidateScore = -1.0
+                    fastConfirmNeeded = false
+                    return
+                }
 
-            val translationResult = container.translationCoordinator.translateOcrOutput(ocrOutput, settings)
+                // Require two consistent readings (~180ms apart) before switching subtitle text
+                val isPendingMatch = pendingCandidateText.isNotEmpty() &&
+                    (nowMs - pendingCandidateSeenAtMs <= 1200L) &&
+                    OcrTextPostProcessor.isEffectivelySameSubtitle(
+                        ocrOutput.text,
+                        pendingCandidateText,
+                        rawThreshold = 0.80,
+                        coreThreshold = 0.78
+                    )
+
+                if (!isPendingMatch) {
+                    pendingCandidateText = ocrOutput.text
+                    pendingCandidateLang = ocrOutput.detectedLanguage
+                    pendingCandidateEngine = ocrOutput.engineTag
+                    pendingCandidateScore = ocrOutput.qualityScore
+                    pendingCandidateSeenAtMs = nowMs
+                    fastConfirmNeeded = true
+                    return
+                }
+            }
+
+            val confirmedOcr = if (!ocrOutput.alreadyTranslated &&
+                pendingCandidateText.isNotEmpty() &&
+                pendingCandidateScore > ocrOutput.qualityScore
+            ) {
+                OcrOutput(
+                    text = pendingCandidateText,
+                    detectedLanguage = pendingCandidateLang ?: ocrOutput.detectedLanguage,
+                    engineTag = pendingCandidateEngine.ifBlank { ocrOutput.engineTag },
+                    alreadyTranslated = false,
+                    qualityScore = pendingCandidateScore
+                )
+            } else {
+                ocrOutput
+            }
+
+            pendingCandidateText = ""
+            pendingCandidateScore = -1.0
+            fastConfirmNeeded = false
+            activeSourceText = confirmedOcr.text
+
+            val translationResult = container.translationCoordinator.translateOcrOutput(confirmedOcr, settings)
             if (translationResult.isFailure) {
                 val msg = translationResult.exceptionOrNull()?.message ?: "翻译失败"
                 withContext(Dispatchers.Main) {
                     container.updateSubtitleState {
                         it.copy(
-                            recognizedSourceText = ocrOutput.text,
+                            recognizedSourceText = confirmedOcr.text,
                             captureDebugInfo = cropInfo,
                             errorMessage = msg,
                             recentLogs = it.appendLog("${nowStamp()} 错误: $msg")
@@ -393,11 +471,11 @@ class SubtitleCaptureService : Service() {
                     overlayController.updateSubtitle("", isPaused)
                     container.updateSubtitleState {
                         it.copy(
-                            recognizedSourceText = ocrOutput.text,
+                            recognizedSourceText = confirmedOcr.text,
                             translatedText = "",
-                            detectedSourceLanguage = ocrOutput.detectedLanguage,
+                            detectedSourceLanguage = confirmedOcr.detectedLanguage,
                             captureDebugInfo = cropInfo,
-                            lastEngineLabel = "${ocrOutput.engineTag} · 同语隐藏",
+                            lastEngineLabel = "${confirmedOcr.engineTag} · 同语隐藏",
                             lastLatencyMs = latencyMs,
                             errorMessage = null
                         )
@@ -406,7 +484,7 @@ class SubtitleCaptureService : Service() {
                     overlayController.updateSubtitle(translated.translatedText, isPaused)
                     container.updateSubtitleState {
                         it.copy(
-                            recognizedSourceText = ocrOutput.text,
+                            recognizedSourceText = confirmedOcr.text,
                             translatedText = translated.translatedText,
                             detectedSourceLanguage = translated.resolvedSourceLanguage,
                             captureDebugInfo = cropInfo,
@@ -563,6 +641,7 @@ class SubtitleCaptureService : Service() {
     private fun stopSelfAndCleanup() {
         captureJob?.cancel()
         settingsJob?.cancel()
+        resetRecognitionState(clearContext = true)
         overlayController.hide()
         virtualDisplay?.release()
         virtualDisplay = null

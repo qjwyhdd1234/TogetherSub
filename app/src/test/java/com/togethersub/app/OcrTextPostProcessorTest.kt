@@ -3,6 +3,7 @@ package com.togethersub.app
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.ocr.OcrTextPostProcessor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,10 +38,32 @@ class OcrTextPostProcessorTest {
         val best = OcrTextPostProcessor.chooseBestCandidate(
             mlKitRaw = "NpuBeT # kak @ena",
             tesseractRaw = "Привет, как дела",
-            sourcePreference = AppLanguage.AUTO
+            sourcePreference = AppLanguage.AUTO,
+            tesseractConfidence = 84
         )
         assertNotNull(best)
         assertEquals(AppLanguage.RU, best?.detectedLanguage)
         assertEquals("Привет, как дела", best?.text)
+    }
+
+    @Test
+    fun keepsCleanEnglishOverLowConfidenceRussianTesseractNoiseInAutoMode() {
+        val best = OcrTextPostProcessor.chooseBestCandidate(
+            mlKitRaw = "Let's go now",
+            tesseractRaw = "Летс гоу нау паолтз",
+            sourcePreference = AppLanguage.AUTO,
+            tesseractConfidence = 36,
+            tesseractHasEng = false
+        )
+        assertNotNull(best)
+        assertEquals(AppLanguage.EN, best?.detectedLanguage)
+        assertEquals("Let's go now", best?.text)
+    }
+
+    @Test
+    fun ignoresPunctuationAndSpacingJitterOnShortSubtitles() {
+        assertTrue(OcrTextPostProcessor.isEffectivelySameSubtitle("Wait...", "Wait"))
+        assertTrue(OcrTextPostProcessor.isEffectivelySameSubtitle("你好！", "你好"))
+        assertFalse(OcrTextPostProcessor.isEffectivelySameSubtitle("你好", "再见"))
     }
 }

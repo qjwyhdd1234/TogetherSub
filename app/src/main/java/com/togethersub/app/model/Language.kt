@@ -117,6 +117,24 @@ object ScriptDetector {
                 score -= minor * 1.2
             }
         }
+
+        // Penalize fragmented single-character tokens ("п а ш ч" / "I o e") caused by video background noise
+        val tokens = trimmed.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
+        if (tokens.size >= 3) {
+            val singleCharTokens = tokens.count { tok ->
+                tok.count { it.isLetterOrDigit() } <= 1
+            }
+            if (singleCharTokens * 2 > tokens.size) {
+                score -= singleCharTokens * 2.5
+            }
+        }
+
+        // Penalize anomalous mid-word lowercase->uppercase flips (e.g. Russian OCR'd as "NpuBeT")
+        val mixedCaseTokens = tokens.count { tok -> hasInternalLowerToUpperFlip(tok) }
+        if (mixedCaseTokens > 0) {
+            score -= mixedCaseTokens * 3.0
+        }
+
         if (expectedBias == AppLanguage.RU && stats.cyrillicCount > 0) {
             score += 3.0
         }
@@ -124,6 +142,24 @@ object ScriptDetector {
             score += 3.0
         }
         return score
+    }
+
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+
+    private fun hasInternalLowerToUpperFlip(token: String): Boolean {
+        var sawLower = false
+        for (ch in token) {
+            if (!ch.isLetter()) {
+                sawLower = false
+                continue
+            }
+            if (ch.isLowerCase()) {
+                sawLower = true
+            } else if (sawLower && ch.isUpperCase()) {
+                return true
+            }
+        }
+        return false
     }
 
     fun isCjk(ch: Char): Boolean {

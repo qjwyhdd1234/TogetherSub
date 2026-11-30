@@ -11,7 +11,8 @@ data class OcrOutput(
     val text: String,
     val detectedLanguage: AppLanguage?,
     val engineTag: String,
-    val alreadyTranslated: Boolean = false
+    val alreadyTranslated: Boolean = false,
+    val qualityScore: Double = 0.0
 )
 
 class OcrCoordinator(
@@ -56,7 +57,8 @@ class OcrCoordinator(
             text = candidate.text,
             detectedLanguage = candidate.detectedLanguage,
             engineTag = candidate.engineTag,
-            alreadyTranslated = false
+            alreadyTranslated = false,
+            qualityScore = candidate.qualityScore
         )
     }
 
@@ -71,36 +73,53 @@ class OcrCoordinator(
                     throw IllegalStateException("请先在「离线模型」页面下载俄语离线 OCR 包 (rus)")
                 }
                 val langSpec = if (hasEng) "rus+eng" else "rus"
-                val raw = tesseractOcrEngine.recognize(bitmap, langSpec, settings.enhanceSubtitleContrast)
-                OcrTextPostProcessor.chooseBestCandidate(null, raw, AppLanguage.RU)
+                val res = tesseractOcrEngine.recognize(bitmap, langSpec, settings.enhanceSubtitleContrast)
+                OcrTextPostProcessor.chooseBestCandidate(
+                    mlKitRaw = null,
+                    tesseractRaw = res.text,
+                    sourcePreference = AppLanguage.RU,
+                    tesseractConfidence = res.meanConfidence,
+                    tesseractHasEng = hasEng
+                )
             }
 
             AppLanguage.ZH -> {
                 val mlResult = runMlKitSafely(bitmap)
                 val mlRaw = mlResult.getOrNull()
-                val tessRaw = if (mlRaw.isNullOrBlank() && hasChi) {
+                val tessRes = if (mlRaw.isNullOrBlank() && hasChi) {
                     tesseractOcrEngine.recognize(bitmap, "chi_sim", settings.enhanceSubtitleContrast)
                 } else {
                     null
                 }
-                if (mlResult.isFailure && tessRaw.isNullOrBlank()) {
+                if (mlResult.isFailure && tessRes?.text.isNullOrBlank()) {
                     throw mlResult.exceptionOrNull()!!
                 }
-                OcrTextPostProcessor.chooseBestCandidate(mlRaw, tessRaw, AppLanguage.ZH)
+                OcrTextPostProcessor.chooseBestCandidate(
+                    mlKitRaw = mlRaw,
+                    tesseractRaw = tessRes?.text,
+                    sourcePreference = AppLanguage.ZH,
+                    tesseractConfidence = tessRes?.meanConfidence
+                )
             }
 
             AppLanguage.EN -> {
                 val mlResult = runMlKitSafely(bitmap)
                 val mlRaw = mlResult.getOrNull()
-                val tessRaw = if (mlRaw.isNullOrBlank() && hasEng) {
+                val tessRes = if (mlRaw.isNullOrBlank() && hasEng) {
                     tesseractOcrEngine.recognize(bitmap, "eng", settings.enhanceSubtitleContrast)
                 } else {
                     null
                 }
-                if (mlResult.isFailure && tessRaw.isNullOrBlank()) {
+                if (mlResult.isFailure && tessRes?.text.isNullOrBlank()) {
                     throw mlResult.exceptionOrNull()!!
                 }
-                OcrTextPostProcessor.chooseBestCandidate(mlRaw, tessRaw, AppLanguage.EN)
+                OcrTextPostProcessor.chooseBestCandidate(
+                    mlKitRaw = mlRaw,
+                    tesseractRaw = tessRes?.text,
+                    sourcePreference = AppLanguage.EN,
+                    tesseractConfidence = tessRes?.meanConfidence,
+                    tesseractHasEng = hasEng
+                )
             }
 
             AppLanguage.AUTO -> {
@@ -109,13 +128,12 @@ class OcrCoordinator(
                 val mlClean = mlRaw?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
                 val mlStats = ScriptDetector.analyze(mlClean)
 
-                // Fast path: confident Chinese subtitle recognized by ML Kit without ambiguity
-                if (mlStats.cjkCount >= 2 && mlStats.junkCount == 0) {
+                // Fast path only when Chinese is unmistakable (avoids Cyrillic lookalikes like "П Д" short-circuiting)
+                if (mlStats.cjkCount >= 4 && mlStats.latinCount <= 1 && mlStats.junkCount == 0) {
                     return OcrTextPostProcessor.chooseBestCandidate(mlRaw, null, AppLanguage.AUTO)
                 }
 
-                // If Russian traineddata exists and text is not clearly Chinese, also check Tesseract rus(+eng)
-                val tessRaw = if (hasRus) {
+                val tessRes = if (hasRus) {
                     val spec = if (hasEng) "rus+eng" else "rus"
                     tesseractOcrEngine.recognize(bitmap, spec, settings.enhanceSubtitleContrast)
                 } else if (mlClean.isEmpty() && hasEng) {
@@ -124,10 +142,16 @@ class OcrCoordinator(
                     null
                 }
 
-                if (mlResult.isFailure && tessRaw.isNullOrBlank()) {
+                if (mlResult.isFailure && tessRes?.text.isNullOrBlank()) {
                     throw mlResult.exceptionOrNull()!!
                 }
-                OcrTextPostProcessor.chooseBestCandidate(mlRaw, tessRaw, AppLanguage.AUTO)
+                OcrTextPostProcessor.chooseBestCandidate(
+                    mlKitRaw = mlRaw,
+                    tesseractRaw = tessRes?.text,
+                    sourcePreference = AppLanguage.AUTO,
+                    tesseractConfidence = tessRes?.meanConfidence,
+                    tesseractHasEng = hasEng
+                )
             }
         }
     }

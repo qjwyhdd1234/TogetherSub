@@ -27,6 +27,35 @@ object ImagePreprocessor {
     }
 
     /**
+     * Insets [rect] on all four sides (clipped safely so dimensions never collapse below [minWidth]/[minHeight]),
+     * preventing CaptureRegionView's own dashed border from appearing inside the OCR crop.
+     */
+    fun insetRect(
+        rect: IntRect,
+        insetPx: Int,
+        minWidth: Int = 24,
+        minHeight: Int = 16
+    ): IntRect {
+        if (insetPx <= 0) return rect
+        val maxHorizontalInset = ((rect.width - minWidth) / 2).coerceAtLeast(0)
+        val maxVerticalInset = ((rect.height - minHeight) / 2).coerceAtLeast(0)
+        val dx = insetPx.coerceAtMost(maxHorizontalInset)
+        val dy = insetPx.coerceAtMost(maxVerticalInset)
+        return IntRect(
+            left = rect.left + dx,
+            top = rect.top + dy,
+            right = rect.right - dx,
+            bottom = rect.bottom - dy
+        )
+    }
+
+    /**
+     * True when the captured video strip has a dark/medium background (typical video subtitles are
+     * bright white/yellow on a darker scene), meaning inverting to dark ink on white improves Tesseract OCR.
+     */
+    fun shouldInvertDarkBackground(meanLuminance: Float): Boolean = meanLuminance < 0.54f
+
+    /**
      * Scales a screen-pixel rectangle into VirtualDisplay/ImageReader pixel space when they differ.
      */
     fun scaleRect(
@@ -168,26 +197,62 @@ object ImagePreprocessor {
     }
 
     /**
-     * Upscales small subtitle strips and optionally boosts contrast for cleaner Tesseract LSTM OCR.
+     * Upscales small subtitle strips and converts light-on-dark video subtitles into crisp
+     * black-on-white glyphs so Tesseract LSTM accurately reads Russian/English without scene noise.
      */
     fun prepareForTesseract(source: Bitmap, enhanceContrast: Boolean): Bitmap {
-        val targetBitmap = if (source.height < 120) {
-            val scale = 2
-            Bitmap.createScaledBitmap(
-                source,
-                (source.width * scale).coerceAtLeast(48),
-                (source.height * scale).coerceAtLeast(48),
-                true
-            )
+        val targetHeightDesired = 180
+        val targetBitmap = if (source.height in 1 until targetHeightDesired) {
+            val scale = (targetHeightDesired.toFloat() / source.height.toFloat()).coerceIn(1.5f, 3.0f)
+            val scaledW = (source.width * scale).roundToInt().coerceIn(48, 1600)
+            val scaledH = (source.height * scale).roundToInt().coerceIn(48, 640)
+            Bitmap.createScaledBitmap(source, scaledW, scaledH, true)
         } else {
             source.copy(Bitmap.Config.ARGB_8888, true)
         }
 
         if (!enhanceContrast) return targetBitmap
 
-        val output = Bitmap.createBitmap(targetBitmap.width, targetBitmap.height, Bitmap.Config.ARGB_8888)
+        val w = targetBitmap.width
+        val h = targetBitmap.height
+        val pixels = IntArray(w * h)
+        targetBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        var lumaSum = 0.0
+        var sampleCount = 0
+        val step = maxOf(1, (w * h) / 2048)
+        for (i in pixels.indices step step) {
+            val px = pixels[i]
+            val r = (px shr 16) and 0xFF
+            val g = (px shr 8) and 0xFF
+            val b = px and 0xFF
+            lumaSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            sampleCount++
+        }
+        val meanLuma = if (sampleCount > 0) (lumaSum / sampleCount).toFloat() else 0.3f
+
+        if (shouldInvertDarkBackground(meanLuma)) {
+            val bgFloor = (meanLuma * 255f + 22f).coerceIn(60f, 165f)
+            val span = (242f - bgFloor).coerceAtLeast(45f)
+            for (i in pixels.indices) {
+                val px = pixels[i]
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val normalized = ((luma - bgFloor) / span).coerceIn(0f, 1f)
+                val out = ((1f - normalized) * 255f).roundToInt().coerceIn(0, 255)
+                pixels[i] = (0xFF shl 24) or (out shl 16) or (out shl 8) or out
+            }
+            val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            output.setPixels(pixels, 0, w, 0, 0, w, h)
+            if (targetBitmap !== source && !targetBitmap.isRecycled) targetBitmap.recycle()
+            return output
+        }
+
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val contrast = 1.45f
+        val contrast = 1.50f
         val translate = (-0.5f * contrast + 0.5f) * 255f
         val cm = ColorMatrix().apply {
             setSaturation(0f)
@@ -204,7 +269,7 @@ object ImagePreprocessor {
         }
         val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(cm) }
         canvas.drawBitmap(targetBitmap, 0f, 0f, paint)
-        targetBitmap.recycle()
+        if (targetBitmap !== source && !targetBitmap.isRecycled) targetBitmap.recycle()
         return output
     }
 }

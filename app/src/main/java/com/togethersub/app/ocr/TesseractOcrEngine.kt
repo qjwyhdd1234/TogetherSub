@@ -7,6 +7,11 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
+data class TesseractOcrResult(
+    val text: String,
+    val meanConfidence: Int
+)
+
 /**
  * Thread-safe wrapper around Tesseract4Android for offline Russian (rus),
  * English (eng), and fallback Chinese (chi_sim) subtitle recognition.
@@ -22,15 +27,17 @@ class TesseractOcrEngine(
         bitmap: Bitmap,
         langSpec: String,
         enhanceContrast: Boolean
-    ): String = withContext(singleThreadDispatcher) {
+    ): TesseractOcrResult = withContext(singleThreadDispatcher) {
         modelManager.copyBundledTessDataIfAny()
 
-        val api = ensureInitialized(langSpec) ?: return@withContext ""
+        val api = ensureInitialized(langSpec) ?: return@withContext TesseractOcrResult("", 0)
         val prepared = ImagePreprocessor.prepareForTesseract(bitmap, enhanceContrast)
         try {
             api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
             api.setImage(prepared)
-            api.utF8Text?.trim().orEmpty()
+            val text = api.utF8Text?.trim().orEmpty()
+            val conf = if (text.isEmpty()) 0 else api.meanConfidence().coerceIn(0, 100)
+            TesseractOcrResult(text = text, meanConfidence = conf)
         } finally {
             if (prepared !== bitmap && !prepared.isRecycled) {
                 prepared.recycle()

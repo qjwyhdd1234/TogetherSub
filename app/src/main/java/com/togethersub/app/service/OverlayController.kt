@@ -10,7 +10,9 @@ import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.IntRect
 import com.togethersub.app.model.NormalizedRect
 import com.togethersub.app.model.SubtitlePosition
+import com.togethersub.app.ocr.ImagePreprocessor
 import com.togethersub.app.ui.i18n.AppI18n
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class OverlayController(
@@ -133,7 +135,11 @@ class OverlayController(
             applyStyle(settings)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 if (currentSettings.anchorSubtitleAbove && width > 0 && height > 0) {
-                    repositionSubtitleAboveCapture(currentCaptureRectForAnchor(currentSettings))
+                    post {
+                        if (isShowing && currentSettings.anchorSubtitleAbove && width > 0 && height > 0) {
+                            repositionSubtitleAboveCapture(currentCaptureRectForAnchor(currentSettings))
+                        }
+                    }
                 }
             }
         }
@@ -248,17 +254,26 @@ class OverlayController(
     }
 
     fun getActiveCapturePixelRect(settings: AppSettings): IntRect {
-        val cv = captureView
-        if (cv != null && cv.isAttachedToWindow && cv.width > 0 && cv.height > 0) {
-            val loc = IntArray(2)
-            cv.getLocationOnScreen(loc)
-            return IntRect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height)
+        val raw = run {
+            val cv = captureView
+            if (cv != null && cv.isAttachedToWindow && cv.width > 0 && cv.height > 0) {
+                val loc = IntArray(2)
+                cv.getLocationOnScreen(loc)
+                IntRect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height)
+            } else {
+                val cp = captureParams
+                if (cp != null && cp.width > 0 && cp.height > 0) {
+                    IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
+                } else {
+                    activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
+                }
+            }
         }
-        val cp = captureParams
-        return if (cp != null && cp.width > 0 && cp.height > 0) {
-            IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
+        return if (settings.borderHidden) {
+            raw
         } else {
-            activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
+            val insetPx = (4f * context.resources.displayMetrics.density).roundToInt()
+            ImagePreprocessor.insetRect(raw, insetPx)
         }
     }
 
@@ -275,6 +290,22 @@ class OverlayController(
             if (v.isAttachedToWindow && v.visibility == View.VISIBLE && v.width > 0 && v.height > 0) {
                 v.getLocationOnScreen(loc)
                 list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
+            }
+        }
+        captureView?.let { cv ->
+            if (cv.isAttachedToWindow && !currentSettings.borderHidden && !currentSettings.overlayLocked &&
+                cv.width > 0 && cv.height > 0
+            ) {
+                cv.getLocationOnScreen(loc)
+                val knobSize = (20f * context.resources.displayMetrics.density).roundToInt()
+                list.add(
+                    IntRect(
+                        (loc[0] + cv.width - knobSize).coerceAtLeast(loc[0]),
+                        (loc[1] + cv.height - knobSize).coerceAtLeast(loc[1]),
+                        loc[0] + cv.width,
+                        loc[1] + cv.height
+                    )
+                )
             }
         }
         return list
@@ -314,11 +345,13 @@ class OverlayController(
             gapPx = anchorGapPx(),
             edgeMarginPx = edgeMarginPx()
         )
-        sv.syncCoordinates(newX, newY)
-        if (sp.x != newX || sp.y != newY) {
+        if (abs(sp.x - newX) >= 3 || abs(sp.y - newY) >= 2) {
+            sv.syncCoordinates(newX, newY)
             sp.x = newX
             sp.y = newY
             safeUpdateView(sv, sp)
+        } else {
+            sv.syncCoordinates(sp.x, sp.y)
         }
     }
 

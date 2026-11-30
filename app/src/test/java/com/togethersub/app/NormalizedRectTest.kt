@@ -112,4 +112,21 @@ class NormalizedRectTest {
         assertEquals(0, x) // clamped to left edge
         assertEquals(200, y) // 180 + 20 below capture box
     }
+
+    @Test
+    fun insetsCaptureRectWithoutCollapsingBelowMinimumSize() {
+        val normal = IntRect(100, 200, 500, 320)
+        assertEquals(IntRect(112, 212, 488, 308), ImagePreprocessor.insetRect(normal, 12))
+
+        val tiny = IntRect(0, 0, 28, 18)
+        val insetTiny = ImagePreprocessor.insetRect(tiny, 12, minWidth = 24, minHeight = 16)
+        assertEquals(24, insetTiny.width)
+        assertEquals(16, insetTiny.height)
+    }
+
+    @Test
+    fun invertsDarkSubtitleStripsForTesseractWhileKeepingBrightBackground() {
+        assertTrue(ImagePreprocessor.shouldInvertDarkBackground(0.22f))
+        assertFalse(ImagePreprocessor.shouldInvertDarkBackground(0.75f))
+    }
 }

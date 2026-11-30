@@ -30,4 +30,14 @@ class LanguageDetectorTest {
         val scoreGarbled = ScriptDetector.scoreOcrQuality(garbledLatin)
         assertTrue(scoreRu > scoreGarbled)
     }
+
+    @Test
+    fun penalizesSpacedSingleCharNoiseAndMixedCaseCyrillicLookalikes() {
+        val cleanRussian = "Привет"
+        val spacedNoise = "п а | ш ч"
+        val mixedCaseLatin = "NpuBeT"
+        val scoreClean = ScriptDetector.scoreOcrQuality(cleanRussian)
+        assertTrue(scoreClean > ScriptDetector.scoreOcrQuality(spacedNoise))
+        assertTrue(scoreClean > ScriptDetector.scoreOcrQuality(mixedCaseLatin))
+    }
 }

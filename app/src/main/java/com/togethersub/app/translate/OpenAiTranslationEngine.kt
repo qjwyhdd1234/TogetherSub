@@ -48,6 +48,7 @@ class OpenAiTranslationEngine(
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val recentDialogue = ArrayDeque<Pair<String, String>>(4)
+    private var activeLanguagePairKey: String = ""
 
     suspend fun translate(
         text: String,
@@ -61,7 +62,12 @@ class OpenAiTranslationEngine(
             require(apiKey.isNotBlank()) { "未填写云端翻译 API Key" }
 
             val srcLabel = if (sourceLang == AppLanguage.AUTO) "auto-detected (ZH/EN/RU)" else sourceLang.nativeName
+            val pairKey = "${sourceLang.code}->${targetLang.code}"
             val contextBlock = synchronized(recentDialogue) {
+                if (activeLanguagePairKey != pairKey) {
+                    recentDialogue.clear()
+                    activeLanguagePairKey = pairKey
+                }
                 if (recentDialogue.isEmpty()) {
                     ""
                 } else {
@@ -113,7 +119,10 @@ class OpenAiTranslationEngine(
                 val translated = rawContent
                     .replace(THINK_TAG_REGEX, "")
                     .trim()
-                if (translated.isNotEmpty()) {
+                if (translated.isNotEmpty() &&
+                    text.trim().length >= 2 &&
+                    translated.length <= text.length * 6 + 40
+                ) {
                     synchronized(recentDialogue) {
                         if (recentDialogue.size >= 3) recentDialogue.removeFirst()
                         recentDialogue.addLast(text to translated)
