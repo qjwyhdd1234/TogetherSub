@@ -1,6 +1,7 @@
 package com.togethersub.app
 
 import com.togethersub.app.model.AppLanguage
+import com.togethersub.app.ocr.OcrLineBox
 import com.togethersub.app.ocr.OcrTextPostProcessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,5 +66,38 @@ class OcrTextPostProcessorTest {
         assertTrue(OcrTextPostProcessor.isEffectivelySameSubtitle("Wait...", "Wait"))
         assertTrue(OcrTextPostProcessor.isEffectivelySameSubtitle("你好！", "你好"))
         assertFalse(OcrTextPostProcessor.isEffectivelySameSubtitle("你好", "再见"))
+    }
+
+    @Test
+    fun filtersTinyBackgroundWatermarksAndMergesSplitChineseRow() {
+        val lines = listOf(
+            OcrLineBox("VIP", left = 20, top = 8, right = 60, bottom = 22), // 14px height watermark
+            OcrLineBox("走吧", left = 480, top = 50, right = 580, bottom = 100), // 50px main subtitle (right half)
+            OcrLineBox("我们", left = 370, top = 52, right = 470, bottom = 100), // 48px main subtitle (left half)
+            OcrLineBox("别等了", left = 390, top = 115, right = 560, bottom = 165) // second row
+        )
+        assertEquals("我们走吧\n别等了", OcrTextPostProcessor.assembleFilteredLines(lines))
+    }
+
+    @Test
+    fun confirmsAndUpgradesClippedChineseLinesWithoutFlickeringBack() {
+        assertTrue(OcrTextPostProcessor.isPendingConfirmationMatch("真的吗", "的吗"))
+        assertFalse(OcrTextPostProcessor.isPendingConfirmationMatch("你好", "再见"))
+        assertTrue(OcrTextPostProcessor.isSubstantiallyCompleteExpansion("真的吗？", "的吗"))
+        assertTrue(OcrTextPostProcessor.isShrunkJitterFragment("的吗", "真的吗"))
+    }
+
+    @Test
+    fun protectsShortChineseFromLowConfidenceCyrillicNoiseInAutoMode() {
+        val best = OcrTextPostProcessor.chooseBestCandidate(
+            mlKitRaw = "走吧",
+            tesseractRaw = "Шла бап",
+            sourcePreference = AppLanguage.AUTO,
+            tesseractConfidence = 48,
+            tesseractHasEng = false
+        )
+        assertNotNull(best)
+        assertEquals(AppLanguage.ZH, best?.detectedLanguage)
+        assertEquals("走吧", best?.text)
     }
 }

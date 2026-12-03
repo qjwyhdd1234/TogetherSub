@@ -129,4 +129,30 @@ class NormalizedRectTest {
         assertTrue(ImagePreprocessor.shouldInvertDarkBackground(0.22f))
         assertFalse(ImagePreprocessor.shouldInvertDarkBackground(0.75f))
     }
+
+    @Test
+    fun favorsWhiteAndYellowSubtitleStrokesOverColorfulBackgrounds() {
+        val whiteSignal = ImagePreprocessor.computeSubtitleGlyphSignal(245, 245, 245)
+        val yellowSignal = ImagePreprocessor.computeSubtitleGlyphSignal(255, 215, 20)
+        val blueSkySignal = ImagePreprocessor.computeSubtitleGlyphSignal(110, 175, 245)
+        val greenLeafSignal = ImagePreprocessor.computeSubtitleGlyphSignal(80, 195, 75)
+        val redShirtSignal = ImagePreprocessor.computeSubtitleGlyphSignal(230, 55, 55)
+
+        assertTrue(whiteSignal > 230f)
+        assertTrue(yellowSignal > 200f)
+        assertTrue(yellowSignal > blueSkySignal + 60f)
+        assertTrue(yellowSignal > greenLeafSignal + 80f)
+        assertTrue(yellowSignal > redShirtSignal + 100f)
+    }
+
+    @Test
+    fun detectsShortTwoCharChineseSubtitleChangeInWideBox() {
+        val prev = FloatArray(864) { 0.1f }
+        val curr = prev.clone()
+        // Only 14/864 cells (~1.6%) change for a short 2-char Chinese line
+        for (i in 420 until 434) {
+            curr[i] = 0.25f
+        }
+        assertTrue(ImagePreprocessor.hasSignificantFrameChange(prev, curr, madThreshold = 0.008f))
+    }
 }

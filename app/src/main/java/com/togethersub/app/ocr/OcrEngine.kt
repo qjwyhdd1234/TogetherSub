@@ -84,8 +84,7 @@ class OcrCoordinator(
             }
 
             AppLanguage.ZH -> {
-                val mlResult = runMlKitSafely(bitmap)
-                val mlRaw = mlResult.getOrNull()
+                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, settings, AppLanguage.ZH)
                 val tessRes = if (mlRaw.isNullOrBlank() && hasChi) {
                     tesseractOcrEngine.recognize(bitmap, "chi_sim", settings.enhanceSubtitleContrast)
                 } else {
@@ -123,8 +122,7 @@ class OcrCoordinator(
             }
 
             AppLanguage.AUTO -> {
-                val mlResult = runMlKitSafely(bitmap)
-                val mlRaw = mlResult.getOrNull()
+                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, settings, AppLanguage.AUTO)
                 val mlClean = mlRaw?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
                 val mlStats = ScriptDetector.analyze(mlClean)
 
@@ -156,8 +154,67 @@ class OcrCoordinator(
         }
     }
 
+    /**
+     * Runs ML Kit on the cleanly upscaled strip, and falls back/compares with a bright-glyph
+     * isolated strip when busy video backgrounds degrade or hide Chinese strokes.
+     */
+    private suspend fun recognizeChineseWithDualPass(
+        bitmap: Bitmap,
+        settings: AppSettings,
+        preference: AppLanguage
+    ): Pair<Result<String>, String?> {
+        val pass1Result = runMlKitSafely(bitmap)
+        val raw1 = pass1Result.getOrNull()
+        val clean1 = raw1?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
+        val stats1 = ScriptDetector.analyze(clean1)
+
+        val shouldRunIsolatedPass = settings.enhanceSubtitleContrast && (
+            clean1.isEmpty() ||
+                stats1.junkCount > 0 ||
+                (preference == AppLanguage.ZH && (stats1.cjkCount < 8 || stats1.latinCount > 0))
+            )
+
+        if (!shouldRunIsolatedPass) {
+            return pass1Result to raw1
+        }
+
+        val pass2Result = runMlKitIsolatedSafely(bitmap)
+        val raw2 = pass2Result.getOrNull()
+        val clean2 = raw2?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
+        if (clean2.isEmpty()) {
+            return (if (pass1Result.isSuccess) pass1Result else pass2Result) to raw1
+        }
+        if (clean1.isEmpty()) {
+            return pass2Result to raw2
+        }
+
+        val score1 = ScriptDetector.scoreOcrQuality(clean1, preference)
+        val score2 = ScriptDetector.scoreOcrQuality(clean2, preference) + 0.5
+        return if (score2 >= score1) {
+            pass2Result to raw2
+        } else {
+            pass1Result to raw1
+        }
+    }
+
     private suspend fun runMlKitSafely(bitmap: Bitmap): Result<String> {
         val prepared = ImagePreprocessor.prepareForMlKit(bitmap)
+        return try {
+            runCatching { mlKitOcrEngine.recognize(prepared) }
+        } finally {
+            if (prepared !== bitmap && !prepared.isRecycled) {
+                prepared.recycle()
+            }
+        }
+    }
+
+    private suspend fun runMlKitIsolatedSafely(bitmap: Bitmap): Result<String> {
+        val prepared = ImagePreprocessor.prepareHighContrastSubtitleStrip(
+            source = bitmap,
+            enhanceContrast = true,
+            targetHeightDesired = 220,
+            isolateGlyphColors = true
+        )
         return try {
             runCatching { mlKitOcrEngine.recognize(prepared) }
         } finally {

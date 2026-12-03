@@ -2,7 +2,19 @@ package com.togethersub.app.ocr
 
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.ScriptDetector
+import kotlin.math.abs
 import kotlin.math.max
+
+data class OcrLineBox(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val centerY: Float get() = (top + bottom) / 2f
+}
 
 data class OcrCandidate(
     val text: String,
@@ -89,6 +101,112 @@ object OcrTextPostProcessor {
         return minLen >= 2 && coreSimilarity(a, b) >= coreThreshold
     }
 
+    /**
+     * Used during 2-frame debounce confirmation: tolerates a single dropped/noisy CJK stroke on short
+     * Chinese lines (e.g. "真的吗" vs "的吗") so valid subtitles over moving scenes are not dropped.
+     */
+    fun isPendingConfirmationMatch(candidate: String, pending: String): Boolean {
+        if (isEffectivelySameSubtitle(candidate, pending, rawThreshold = 0.76, coreThreshold = 0.74)) {
+            return true
+        }
+        val ca = normalizeCoreForComparison(candidate)
+        val cb = normalizeCoreForComparison(pending)
+        if (minOf(ca.length, cb.length) < 2) return false
+        val statsA = ScriptDetector.analyze(ca)
+        val statsB = ScriptDetector.analyze(cb)
+        if (statsA.cjkCount >= 2 && statsB.cjkCount >= 2) {
+            val lcs = longestCommonSubstringLength(ca, cb)
+            val maxCjkLen = maxOf(ca.length, cb.length)
+            return lcs >= 2 && lcs.toDouble() / maxCjkLen.toDouble() >= 0.50
+        }
+        return false
+    }
+
+    /**
+     * Allows a clipped active subtitle (e.g. "的吗") to upgrade when a cleaner frame recovers
+     * its missing characters ("真的吗"), while preventing partial occlusion from shrinking active text.
+     */
+    fun isSubstantiallyCompleteExpansion(candidate: String, active: String): Boolean {
+        val ca = normalizeCoreForComparison(candidate)
+        val act = normalizeCoreForComparison(active)
+        if (act.length < 2 || ca.length <= act.length) return false
+        val stats = ScriptDetector.analyze(ca)
+        return ca.contains(act) && (stats.cjkCount > 0 || stats.cyrillicCount > 0)
+    }
+
+    fun isShrunkJitterFragment(candidate: String, active: String): Boolean {
+        val ca = normalizeCoreForComparison(candidate)
+        val act = normalizeCoreForComparison(active)
+        if (ca.length < 2 || act.length <= ca.length) return false
+        val stats = ScriptDetector.analyze(act)
+        return act.contains(ca) && (stats.cjkCount >= 2 || stats.cyrillicCount >= 3)
+    }
+
+    /**
+     * Drops tiny peripheral background watermarks/wall text (< 42% of primary subtitle height),
+     * merges split boxes on the same visual row, and orders rows top-to-bottom.
+     */
+    fun assembleFilteredLines(lines: List<OcrLineBox>): String {
+        val nonBlank = lines.filter { it.text.isNotBlank() }
+        if (nonBlank.isEmpty()) return ""
+        val maxHeight = nonBlank.maxOf { it.height }
+        val filtered = if (nonBlank.size > 1 && maxHeight >= 22) {
+            nonBlank.filter { it.height >= (maxHeight * 0.42f).toInt() }
+                .ifEmpty { nonBlank }
+        } else {
+            nonBlank
+        }
+
+        val sorted = filtered.sortedWith(compareBy<OcrLineBox> { it.top }.thenBy { it.left })
+        val rows = mutableListOf<MutableList<OcrLineBox>>()
+        for (line in sorted) {
+            val existingRow = rows.firstOrNull { row ->
+                val anchor = row.first()
+                val threshold = minOf(anchor.height, line.height) * 0.60f
+                abs(line.centerY - anchor.centerY) <= threshold
+            }
+            if (existingRow != null) {
+                existingRow.add(line)
+            } else {
+                rows.add(mutableListOf(line))
+            }
+        }
+
+        return rows.joinToString("\n") { row ->
+            val ordered = row.sortedBy { it.left }
+            buildString {
+                ordered.forEachIndexed { idx, box ->
+                    val piece = box.text.trim()
+                    if (idx > 0 && piece.isNotEmpty() && isNotEmpty()) {
+                        val prevChar = last()
+                        val nextChar = piece.first()
+                        if (!ScriptDetector.isCjk(prevChar) || !ScriptDetector.isCjk(nextChar)) {
+                            append(' ')
+                        }
+                    }
+                    append(piece)
+                }
+            }
+        }
+    }
+
+    private fun longestCommonSubstringLength(a: String, b: String): Int {
+        if (a.isEmpty() || b.isEmpty()) return 0
+        var best = 0
+        val dp = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            for (j in b.length downTo 1) {
+                if (a[i - 1] == b[j - 1]) {
+                    dp[j] = dp[j - 1] + 1
+                    if (dp[j] > best) best = dp[j]
+                } else {
+                    dp[j] = 0
+                }
+            }
+        }
+        return best
+    }
+
     private fun normalizedLevenshtein(na: String, nb: String): Double {
         if (na == nb) return 1.0
         if (na.isEmpty() || nb.isEmpty()) return 0.0
@@ -151,19 +269,28 @@ object OcrTextPostProcessor {
                             tesseractConfidence >= 72 -> score += 4.5
                         }
                     }
-                    // Prevent Tesseract rus-only hallucinations from overriding clean English ML Kit output
+                    // Prevent Tesseract rus-only hallucinations from overriding clean English or 2-3 char Chinese
                     if (sourcePreference == AppLanguage.AUTO &&
                         !tesseractHasEng &&
                         lang == AppLanguage.RU &&
-                        mlCandidate?.detectedLanguage == AppLanguage.EN
+                        mlCandidate != null
                     ) {
                         val mlStats = ScriptDetector.analyze(mlCandidate.text)
-                        val cleanMlEnglish = mlStats.latinCount >= 4 &&
+                        val cleanMlEnglish = mlCandidate.detectedLanguage == AppLanguage.EN &&
+                            mlStats.latinCount >= 4 &&
                             mlStats.cjkCount == 0 &&
                             mlStats.cyrillicCount == 0 &&
                             mlStats.junkCount == 0
+                        val cleanMlChinese = mlCandidate.detectedLanguage == AppLanguage.ZH &&
+                            mlStats.cjkCount >= 2 &&
+                            mlStats.latinCount <= 1 &&
+                            mlStats.junkCount == 0
                         if (cleanMlEnglish && (tesseractConfidence == null || tesseractConfidence < 65)) {
                             score -= 7.0
+                        } else if (cleanMlChinese &&
+                            (stats.cyrillicCount < 4 || tesseractConfidence == null || tesseractConfidence < 62)
+                        ) {
+                            score -= 8.0
                         }
                     }
                     if (score > 0.0) OcrCandidate(cleaned, lang, "Tesseract OCR", score) else null

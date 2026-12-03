@@ -84,8 +84,8 @@ class OpenAiTranslationEngine(
                 append(" (")
                 append(targetLang.displayName)
                 append("). ")
-                append("Keep it concise for screen reading. Fix minor OCR typos using dialogue context. ")
-                append("Output ONLY the translated subtitle text with no quotes, markdown, or explanations.")
+                append("Silently recover minor single-character OCR typos (such as visually similar Chinese characters or homophones) using sentence and dialogue context. ")
+                append("Keep the translation concise for screen reading. Output ONLY the translated subtitle text with no quotes, markdown, or explanations.")
             }
 
             val userContent = if (contextBlock.isBlank()) {
@@ -118,6 +118,8 @@ class OpenAiTranslationEngine(
                 val rawContent = parsed.choices.firstOrNull()?.message?.content.orEmpty()
                 val translated = rawContent
                     .replace(THINK_TAG_REGEX, "")
+                    .lines()
+                    .joinToString("\n") { it.trimEnd() }
                     .trim()
                 if (translated.isNotEmpty() &&
                     text.trim().length >= 2 &&

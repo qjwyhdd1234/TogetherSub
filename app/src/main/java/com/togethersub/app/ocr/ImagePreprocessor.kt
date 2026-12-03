@@ -91,14 +91,14 @@ object ImagePreprocessor {
 
     /**
      * Returns true when either average frame luminance changed enough OR a localized subtitle band
-     * (>= 2.5% of sampled cells) changed strongly, so thin subtitles on dark scenes are never skipped.
+     * (>= 1.2% of sampled cells) changed strongly, so short 2-3 char Chinese subtitles are never skipped.
      */
     fun hasSignificantFrameChange(
         previous: FloatArray?,
         current: FloatArray,
         madThreshold: Float,
-        cellDeltaThreshold: Float = 0.12f,
-        changedCellRatioThreshold: Float = 0.025f
+        cellDeltaThreshold: Float = 0.10f,
+        changedCellRatioThreshold: Float = 0.012f
     ): Boolean {
         if (previous == null || previous.size != current.size || current.isEmpty()) return true
         var sum = 0f
@@ -183,25 +183,41 @@ object ImagePreprocessor {
     }
 
     /**
-     * Ensures small subtitle crops meet ML Kit's comfortable minimum dimensions (>= 64px height/width).
+     * Computes subtitle glyph brightness favoring neutral white and bright yellow text over
+     * saturated colorful changing video backgrounds (blue sky, foliage, red clothing).
      */
-    fun prepareForMlKit(source: Bitmap): Bitmap {
-        if (source.width >= 96 && source.height >= 96) return source
-        val scale = if (source.height < 48) 3 else 2
-        return Bitmap.createScaledBitmap(
-            source,
-            (source.width * scale).coerceAtLeast(64),
-            (source.height * scale).coerceAtLeast(64),
-            true
-        )
+    fun computeSubtitleGlyphSignal(r: Int, g: Int, b: Int): Float {
+        val luma = 0.299f * r + 0.587f * g + 0.114f * b
+        val minRg = minOf(r, g).toFloat()
+        return 0.40f * luma + 0.60f * minRg
     }
 
     /**
-     * Upscales small subtitle strips and converts light-on-dark video subtitles into crisp
-     * black-on-white glyphs so Tesseract LSTM accurately reads Russian/English without scene noise.
+     * Upscales subtitle strips comfortably (>= 220px height) so thin CJK strokes stay sharp in ML Kit.
      */
-    fun prepareForTesseract(source: Bitmap, enhanceContrast: Boolean): Bitmap {
-        val targetHeightDesired = 180
+    fun prepareForMlKit(source: Bitmap): Bitmap {
+        val targetH = 220
+        if (source.width >= 160 && source.height >= targetH) return source
+        val scale = if (source.height > 0) {
+            (targetH.toFloat() / source.height.toFloat()).coerceIn(1.5f, 3.0f)
+        } else {
+            2f
+        }
+        val scaledW = (source.width * scale).roundToInt().coerceIn(96, 1600)
+        val scaledH = (source.height * scale).roundToInt().coerceIn(96, 640)
+        return Bitmap.createScaledBitmap(source, scaledW, scaledH, true)
+    }
+
+    /**
+     * Extracts bright white/yellow subtitle glyphs onto a clean white background (dark-on-white),
+     * suppressing busy/changing colored scenes for Pass-2 Chinese ML Kit recovery & Tesseract OCR.
+     */
+    fun prepareHighContrastSubtitleStrip(
+        source: Bitmap,
+        enhanceContrast: Boolean = true,
+        targetHeightDesired: Int = 220,
+        isolateGlyphColors: Boolean = false
+    ): Bitmap {
         val targetBitmap = if (source.height in 1 until targetHeightDesired) {
             val scale = (targetHeightDesired.toFloat() / source.height.toFloat()).coerceIn(1.5f, 3.0f)
             val scaledW = (source.width * scale).roundToInt().coerceIn(48, 1600)
@@ -232,15 +248,22 @@ object ImagePreprocessor {
         val meanLuma = if (sampleCount > 0) (lumaSum / sampleCount).toFloat() else 0.3f
 
         if (shouldInvertDarkBackground(meanLuma)) {
-            val bgFloor = (meanLuma * 255f + 22f).coerceIn(60f, 165f)
+            val floorOffset = if (isolateGlyphColors) 36f else 22f
+            val minFloor = if (isolateGlyphColors) 95f else 60f
+            val maxFloor = if (isolateGlyphColors) 188f else 165f
+            val bgFloor = (meanLuma * 255f + floorOffset).coerceIn(minFloor, maxFloor)
             val span = (242f - bgFloor).coerceAtLeast(45f)
             for (i in pixels.indices) {
                 val px = pixels[i]
                 val r = (px shr 16) and 0xFF
                 val g = (px shr 8) and 0xFF
                 val b = px and 0xFF
-                val luma = 0.299f * r + 0.587f * g + 0.114f * b
-                val normalized = ((luma - bgFloor) / span).coerceIn(0f, 1f)
+                val signal = if (isolateGlyphColors) {
+                    computeSubtitleGlyphSignal(r, g, b)
+                } else {
+                    0.299f * r + 0.587f * g + 0.114f * b
+                }
+                val normalized = ((signal - bgFloor) / span).coerceIn(0f, 1f)
                 val out = ((1f - normalized) * 255f).roundToInt().coerceIn(0, 255)
                 pixels[i] = (0xFF shl 24) or (out shl 16) or (out shl 8) or out
             }
@@ -252,7 +275,7 @@ object ImagePreprocessor {
 
         val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val contrast = 1.50f
+        val contrast = 1.55f
         val translate = (-0.5f * contrast + 0.5f) * 255f
         val cm = ColorMatrix().apply {
             setSaturation(0f)
@@ -271,5 +294,18 @@ object ImagePreprocessor {
         canvas.drawBitmap(targetBitmap, 0f, 0f, paint)
         if (targetBitmap !== source && !targetBitmap.isRecycled) targetBitmap.recycle()
         return output
+    }
+
+    /**
+     * Upscales small subtitle strips and converts light-on-dark video subtitles into crisp
+     * black-on-white glyphs so Tesseract LSTM accurately reads Russian/English without scene noise.
+     */
+    fun prepareForTesseract(source: Bitmap, enhanceContrast: Boolean): Bitmap {
+        return prepareHighContrastSubtitleStrip(
+            source = source,
+            enhanceContrast = enhanceContrast,
+            targetHeightDesired = 180,
+            isolateGlyphColors = false
+        )
     }
 }

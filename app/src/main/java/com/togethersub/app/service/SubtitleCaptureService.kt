@@ -352,8 +352,8 @@ class SubtitleCaptureService : Service() {
                 settings.frameDiffThreshold
             )
             val confirmPendingDue = pendingCandidateText.isNotEmpty()
-            val idleRetryDue = activeSourceText.isEmpty() && (nowMs - lastOcrAttemptAtMs >= 900L)
-            if (!changed && !confirmPendingDue && !idleRetryDue) {
+            val periodicVerifyDue = (nowMs - lastOcrAttemptAtMs >= if (activeSourceText.isEmpty()) 800L else 1400L)
+            if (!changed && !confirmPendingDue && !periodicVerifyDue) {
                 return
             }
             lastFrameSignature = signature
@@ -369,10 +369,13 @@ class SubtitleCaptureService : Service() {
 
             val ocrOutput = ocrResult.getOrNull()
             if (ocrOutput == null) {
-                pendingCandidateText = ""
-                pendingCandidateScore = -1.0
-                fastConfirmNeeded = false
                 emptyFramesCount++
+                // Tolerate 1 transient frame dropout while waiting to confirm a candidate
+                if (pendingCandidateText.isNotEmpty() && (emptyFramesCount >= 2 || nowMs - pendingCandidateSeenAtMs > 1200L)) {
+                    pendingCandidateText = ""
+                    pendingCandidateScore = -1.0
+                    fastConfirmNeeded = false
+                }
                 withContext(Dispatchers.Main) {
                     if (emptyFramesCount >= 3 && activeSourceText.isNotEmpty()) {
                         activeSourceText = ""
@@ -397,9 +400,16 @@ class SubtitleCaptureService : Service() {
             emptyFramesCount = 0
 
             if (!ocrOutput.alreadyTranslated) {
-                // Keep active subtitle rock-steady against frame-to-frame punctuation or symbol jitter
-                if (activeSourceText.isNotEmpty() &&
-                    OcrTextPostProcessor.isEffectivelySameSubtitle(ocrOutput.text, activeSourceText)
+                val expandingActive = activeSourceText.isNotEmpty() &&
+                    OcrTextPostProcessor.isSubstantiallyCompleteExpansion(ocrOutput.text, activeSourceText)
+
+                // Keep active subtitle steady against frame jitter or temporary partial occlusion
+                if (!expandingActive &&
+                    activeSourceText.isNotEmpty() &&
+                    (
+                        OcrTextPostProcessor.isEffectivelySameSubtitle(ocrOutput.text, activeSourceText) ||
+                            OcrTextPostProcessor.isShrunkJitterFragment(ocrOutput.text, activeSourceText)
+                        )
                 ) {
                     pendingCandidateText = ""
                     pendingCandidateScore = -1.0
@@ -410,12 +420,7 @@ class SubtitleCaptureService : Service() {
                 // Require two consistent readings (~180ms apart) before switching subtitle text
                 val isPendingMatch = pendingCandidateText.isNotEmpty() &&
                     (nowMs - pendingCandidateSeenAtMs <= 1200L) &&
-                    OcrTextPostProcessor.isEffectivelySameSubtitle(
-                        ocrOutput.text,
-                        pendingCandidateText,
-                        rawThreshold = 0.80,
-                        coreThreshold = 0.78
-                    )
+                    OcrTextPostProcessor.isPendingConfirmationMatch(ocrOutput.text, pendingCandidateText)
 
                 if (!isPendingMatch) {
                     pendingCandidateText = ocrOutput.text

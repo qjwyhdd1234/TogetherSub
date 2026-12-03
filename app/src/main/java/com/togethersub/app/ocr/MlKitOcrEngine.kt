@@ -20,6 +20,25 @@ class MlKitOcrEngine {
         val image = InputImage.fromBitmap(bitmap, 0)
         val visionText = recognizer.process(image).await()
         if (visionText.textBlocks.isEmpty()) return ""
+        val lines = visionText.textBlocks.flatMap { block ->
+            if (block.lines.isNotEmpty()) {
+                block.lines.mapNotNull { line ->
+                    val box = line.boundingBox
+                    if (box != null) {
+                        OcrLineBox(line.text, box.left, box.top, box.right, box.bottom)
+                    } else null
+                }
+            } else {
+                val box = block.boundingBox
+                if (box != null) {
+                    listOf(OcrLineBox(block.text, box.left, box.top, box.right, box.bottom))
+                } else emptyList()
+            }
+        }
+        if (lines.isNotEmpty()) {
+            val assembled = OcrTextPostProcessor.assembleFilteredLines(lines)
+            if (assembled.isNotBlank()) return assembled
+        }
         return visionText.textBlocks
             .sortedBy { it.boundingBox?.top ?: 0 }
             .joinToString("\n") { it.text }
