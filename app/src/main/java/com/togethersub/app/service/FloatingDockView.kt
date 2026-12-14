@@ -25,6 +25,8 @@ class FloatingDockView(
     private val onTogglePause: () -> Unit,
     private val onToggleLock: () -> Unit,
     private val onToggleBorder: () -> Unit,
+    private val onToggleHistory: () -> Unit,
+    private val onIdentifyShow: () -> Unit,
     private val onOpenApp: () -> Unit,
     private val onStopService: () -> Unit
 ) : LinearLayout(context) {
@@ -46,6 +48,8 @@ class FloatingDockView(
     private val pauseBtn = buildChip("暂停")
     private val lockBtn = buildChip("锁定")
     private val borderBtn = buildChip("隐框")
+    private val historyBtn = buildChip("回看")
+    private val showScanBtn = buildChip("识剧")
     private val homeBtn = buildChip("设置")
     private val stopBtn = buildChip("关闭")
 
@@ -56,6 +60,8 @@ class FloatingDockView(
         addView(pauseBtn)
         addView(lockBtn)
         addView(borderBtn)
+        addView(historyBtn)
+        addView(showScanBtn)
         addView(homeBtn)
         addView(stopBtn)
     }
@@ -78,6 +84,8 @@ class FloatingDockView(
         pauseBtn.setOnClickListener { onTogglePause() }
         lockBtn.setOnClickListener { onToggleLock() }
         borderBtn.setOnClickListener { onToggleBorder() }
+        historyBtn.setOnClickListener { onToggleHistory() }
+        showScanBtn.setOnClickListener { onIdentifyShow() }
         homeBtn.setOnClickListener { onOpenApp() }
         stopBtn.setOnClickListener { onStopService() }
     }
@@ -92,10 +100,18 @@ class FloatingDockView(
         currentY = y
     }
 
-    fun updateStates(isPaused: Boolean, isLocked: Boolean, isBorderHidden: Boolean, strings: UiStrings) {
+    fun updateStates(
+        isPaused: Boolean,
+        isLocked: Boolean,
+        isBorderHidden: Boolean,
+        showHistory: Boolean,
+        strings: UiStrings
+    ) {
         pauseBtn.text = if (isPaused) strings.resumeButton else strings.pauseButton
         lockBtn.text = if (isLocked) strings.unlockButton else strings.lockButton
         borderBtn.text = if (isBorderHidden) strings.showBorderButton else strings.hideBorderButton
+        historyBtn.text = if (showHistory) strings.dockHistoryOn else strings.dockHistoryOff
+        showScanBtn.text = strings.dockIdentifyShow
         homeBtn.text = strings.dockSettings
         stopBtn.text = strings.dockStop
         mainPill.text = if (isPaused) strings.dockPillPaused else strings.dockPillActive
@@ -105,11 +121,11 @@ class FloatingDockView(
         return TextView(context).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            val hPad = (9f * density).roundToInt()
-            val vPad = (6f * density).roundToInt()
+            val hPad = (7f * density).roundToInt()
+            val vPad = (5.5f * density).roundToInt()
             setPadding(hPad, vPad, hPad, vPad)
             if (highlight) {
                 background = GradientDrawable().apply {

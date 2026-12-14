@@ -193,6 +193,87 @@ object ImagePreprocessor {
     }
 
     /**
+     * Adjacent dual-frame temporal motion-vs-static separation (动静分离) on raw ARGB pixel arrays.
+     * Pixels that remain stable across consecutive frames (hardcoded subtitles & their outline)
+     * are preserved intact, while moving video background pixels (walking actors, camera flashes)
+     * are attenuated toward a muted dark-neutral matte so OCR locks onto the static subtitle text.
+     *
+     * Returns (suppressedPixels, movingPixelRatio) or null if the frames are unsuitable (dimensions differ).
+     */
+    fun computeMotionSuppressedPixels(
+        prevPixels: IntArray,
+        currPixels: IntArray,
+        staticDeltaThreshold: Int = 36,
+        fullAttenuateDelta: Int = 126
+    ): Pair<IntArray, Float>? {
+        if (prevPixels.size != currPixels.size || currPixels.isEmpty()) return null
+        val out = IntArray(currPixels.size)
+        val span = (fullAttenuateDelta - staticDeltaThreshold).coerceAtLeast(1).toFloat()
+        var movingCount = 0
+
+        // Neutral matte background (dark slate) that keeps bright white/yellow subtitle outlines legible
+        val bgR = 32f
+        val bgG = 34f
+        val bgB = 38f
+
+        for (i in currPixels.indices) {
+            val p0 = prevPixels[i]
+            val p1 = currPixels[i]
+            val r0 = (p0 shr 16) and 0xFF
+            val g0 = (p0 shr 8) and 0xFF
+            val b0 = p0 and 0xFF
+            val r1 = (p1 shr 16) and 0xFF
+            val g1 = (p1 shr 8) and 0xFF
+            val b1 = p1 and 0xFF
+
+            val delta = abs(r1 - r0) + abs(g1 - g0) + abs(b1 - b0)
+            if (delta <= staticDeltaThreshold) {
+                // Static pixel (subtitle glyph or stable stroke): preserve crisp original color
+                out[i] = p1
+            } else {
+                movingCount++
+                val alpha = (((delta - staticDeltaThreshold) / span).coerceIn(0f, 1f)) * 0.86f
+                val nr = (r1 * (1f - alpha) + bgR * alpha).roundToInt().coerceIn(0, 255)
+                val ng = (g1 * (1f - alpha) + bgG * alpha).roundToInt().coerceIn(0, 255)
+                val nb = (b1 * (1f - alpha) + bgB * alpha).roundToInt().coerceIn(0, 255)
+                out[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+
+        val movingRatio = movingCount.toFloat() / currPixels.size.toFloat()
+        return out to movingRatio
+    }
+
+    /**
+     * Builds a motion-suppressed Bitmap from adjacent cropped subtitle frames when there is partial
+     * background motion (10%..78% moving pixels). Returns null on scene cuts or still frames where
+     * temporal suppression would not help (or could hide a brand-new subtitle on its first frame).
+     */
+    fun buildMotionSuppressedStrip(
+        previousFrame: Bitmap?,
+        currentFrame: Bitmap
+    ): Bitmap? {
+        if (previousFrame == null || previousFrame.isRecycled || currentFrame.isRecycled) return null
+        if (previousFrame.width != currentFrame.width || previousFrame.height != currentFrame.height) return null
+        val w = currentFrame.width
+        val h = currentFrame.height
+        if (w < 16 || h < 12) return null
+
+        val prevPx = IntArray(w * h)
+        val currPx = IntArray(w * h)
+        previousFrame.getPixels(prevPx, 0, w, 0, 0, w, h)
+        currentFrame.getPixels(currPx, 0, w, 0, 0, w, h)
+
+        val (suppressed, movingRatio) = computeMotionSuppressedPixels(prevPx, currPx) ?: return null
+        // Skip if background barely moved (< 8%) or entire frame jumped/scene cut (> 80%)
+        if (movingRatio < 0.08f || movingRatio > 0.80f) return null
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(suppressed, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
      * Upscales subtitle strips comfortably (>= 220px height) so thin CJK strokes stay sharp in ML Kit.
      */
     fun prepareForMlKit(source: Bitmap): Bitmap {

@@ -16,6 +16,7 @@ import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
 import com.togethersub.app.model.ModelKind
 import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.model.OcrBackend
 import com.togethersub.app.model.OfflineModelItem
 import com.togethersub.app.model.SubtitlePosition
 import com.togethersub.app.model.SubtitleState
@@ -214,6 +215,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEngineMode(mode: EngineMode) {
         updateSettings { it.copy(engineMode = mode) }
+    }
+
+    fun setOcrBackend(backend: OcrBackend) {
+        updateSettings { it.copy(ocrBackend = backend) }
+    }
+
+    fun generateGlossaryForTitle(manualTitle: String) {
+        val clean = manualTitle.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.settingsFlow.first()
+            container.updateSubtitleState {
+                it.copy(isIdentifyingShow = true, showIdentifyStatus = "正在生成《$clean》专词表…")
+            }
+            val result = container.showContextManager.generateProfileForTitle(
+                manualTitle = clean,
+                targetLang = currentSettings.targetLanguage,
+                settings = currentSettings
+            )
+            result.fold(
+                onSuccess = { profile ->
+                    val resolvedTitle = profile.title.ifBlank { clean }
+                    container.settingsRepository.updateSettings { prev ->
+                        prev.copy(
+                            activeShowTitle = resolvedTitle,
+                            activeShowGlossary = profile.glossaryPrompt
+                        )
+                    }
+                    container.translationCoordinator.clearSessionContext()
+                    container.updateSubtitleState {
+                        it.copy(
+                            isIdentifyingShow = false,
+                            showIdentifyStatus = "已锁定《$resolvedTitle》专词表",
+                            recentLogs = it.appendLog("已生成剧集词表：《$resolvedTitle》")
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    container.updateSubtitleState {
+                        it.copy(
+                            isIdentifyingShow = false,
+                            showIdentifyStatus = "生成失败：${err.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearActiveShow() {
+        viewModelScope.launch {
+            container.settingsRepository.updateSettings { prev ->
+                prev.copy(activeShowTitle = "", activeShowGlossary = "")
+            }
+            container.translationCoordinator.clearSessionContext()
+            container.updateSubtitleState {
+                it.copy(isIdentifyingShow = false, showIdentifyStatus = "")
+            }
+        }
     }
 
     fun resetPositionsForTogetherly() {

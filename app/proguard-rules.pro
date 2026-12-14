@@ -1,6 +1,11 @@
 # Tesseract4Android / Leptonica JNI
 -keep class com.googlecode.tesseract.android.** { *; }
 -keep class com.googlecode.leptonica.android.** { *; }
+
+# ONNX Runtime Android JNI (PaddleOCR)
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
 -keepclasseswithmembernames class * {
     native <methods>;
 }

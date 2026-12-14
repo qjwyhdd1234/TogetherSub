@@ -48,6 +48,8 @@ import com.togethersub.app.BuildConfig
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
+import com.togethersub.app.model.OcrBackend
+import com.togethersub.app.model.SubtitleState
 import com.togethersub.app.model.UiLanguage
 import com.togethersub.app.ui.UpdatePhase
 import com.togethersub.app.ui.UpdateUiState
@@ -58,12 +60,17 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    subtitleState: SubtitleState,
     isTesting: Boolean,
     testResultMessage: String?,
     updateState: UpdateUiState,
     onSelectUiLanguage: (UiLanguage) -> Unit,
     onSelectEngineMode: (EngineMode) -> Unit,
+    onSelectOcrBackend: (OcrBackend) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onGenerateShowGlossary: (String) -> Unit,
+    onIdentifyShowNow: () -> Unit,
+    onClearShow: () -> Unit,
     onResetPositions: () -> Unit,
     onTestPipeline: (String, AppLanguage) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -147,6 +154,46 @@ fun SettingsScreen(
                             )
                             Text(
                                 text = s.engineSubtitle(mode),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Local OCR engine backend selector (PaddleOCR PP-OCRv5 default vs ML Kit/Tesseract fallback)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = s.ocrBackendSectionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OcrBackend.entries.forEach { backend ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.ocrBackend == backend,
+                            onClick = { onSelectOcrBackend(backend) }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (backend == OcrBackend.PADDLE_OCR) s.ocrPaddleTitle else s.ocrLegacyTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (backend == OcrBackend.PADDLE_OCR) s.ocrPaddleSubtitle else s.ocrLegacySubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -282,6 +329,27 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.historyOverlayTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.historyOverlaySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.showHistoryOverlay,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(showHistoryOverlay = checked) }
+                        }
+                    )
+                }
             }
         }
 
@@ -333,12 +401,124 @@ fun SettingsScreen(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.motionStaticTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.motionStaticSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.enableMotionStaticSeparation,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableMotionStaticSeparation = checked) }
+                        }
+                    )
+                }
+
                 OutlinedButton(
                     onClick = onResetPositions,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text(s.resetPositionsButton)
+                }
+            }
+        }
+
+        // Auto Show Recognition & Character Name Glossary Lock
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = s.showContextSectionTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.showAutoIdentifyTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.showAutoIdentifySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoIdentifyShow,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(autoIdentifyShow = checked) }
+                        }
+                    )
+                }
+                OutlinedTextField(
+                    value = settings.activeShowTitle,
+                    onValueChange = { v -> onUpdateSettings { it.copy(activeShowTitle = v) } },
+                    label = { Text(s.showTitleInputLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { onGenerateShowGlossary(settings.activeShowTitle) },
+                        enabled = !subtitleState.isIdentifyingShow && settings.activeShowTitle.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(s.showGenerateGlossaryBtn)
+                    }
+                    if (subtitleState.isServiceRunning) {
+                        OutlinedButton(
+                            onClick = onIdentifyShowNow,
+                            enabled = !subtitleState.isIdentifyingShow,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(s.showScanNowBtn)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = settings.activeShowGlossary,
+                    onValueChange = { v -> onUpdateSettings { it.copy(activeShowGlossary = v) } },
+                    label = { Text(s.showGlossaryInputLabel) },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (subtitleState.showIdentifyStatus.isNotBlank()) {
+                    Text(
+                        text = subtitleState.showIdentifyStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                if (settings.activeShowTitle.isNotBlank() || settings.activeShowGlossary.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onClearShow,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(s.showClearBtn)
+                    }
                 }
             }
         }
@@ -363,6 +543,33 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.streamingTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.streamingSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.enableStreamingTranslation,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableStreamingTranslation = checked) }
+                        }
+                    )
+                }
+
+                Text(
+                    text = s.overseasPresetHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -371,12 +578,23 @@ fun SettingsScreen(
                         onClick = {
                             onUpdateSettings {
                                 it.copy(
-                                    apiBaseUrl = "https://api.deepseek.com/v1",
-                                    apiModel = "deepseek-chat"
+                                    apiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                                    apiModel = "gemini-2.5-flash-lite"
                                 )
                             }
                         },
-                        label = { Text("DeepSeek") }
+                        label = { Text("Gemini 2.5 Flash-Lite (海外极速)") }
+                    )
+                    AssistChip(
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    apiBaseUrl = "https://openrouter.ai/api/v1",
+                                    apiModel = "google/gemini-2.5-flash-lite"
+                                )
+                            }
+                        },
+                        label = { Text("OpenRouter (海外直连)") }
                     )
                     AssistChip(
                         onClick = {
@@ -387,7 +605,18 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text("OpenAI") }
+                        label = { Text("OpenAI (GPT-4o-mini)") }
+                    )
+                    AssistChip(
+                        onClick = {
+                            onUpdateSettings {
+                                it.copy(
+                                    apiBaseUrl = "https://api.deepseek.com/v1",
+                                    apiModel = "deepseek-chat"
+                                )
+                            }
+                        },
+                        label = { Text("DeepSeek V3") }
                     )
                     AssistChip(
                         onClick = {
@@ -410,17 +639,6 @@ fun SettingsScreen(
                             }
                         },
                         label = { Text("SiliconFlow (GLM-4-9B)") }
-                    )
-                    AssistChip(
-                        onClick = {
-                            onUpdateSettings {
-                                it.copy(
-                                    apiBaseUrl = "https://api.siliconflow.cn/v1",
-                                    apiModel = "Qwen/Qwen2.5-7B-Instruct"
-                                )
-                            }
-                        },
-                        label = { Text("SiliconFlow (Qwen2.5-7B)") }
                     )
                 }
 

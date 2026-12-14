@@ -14,6 +14,7 @@ import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
 import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.model.OcrBackend
 import com.togethersub.app.model.SubtitlePosition
 import com.togethersub.app.model.UiLanguage
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +29,13 @@ class SettingsRepository(private val context: Context) {
         val SOURCE_LANG = stringPreferencesKey("source_lang")
         val TARGET_LANG = stringPreferencesKey("target_lang")
         val ENGINE_MODE = stringPreferencesKey("engine_mode")
+        val OCR_BACKEND = stringPreferencesKey("ocr_backend")
+        val MOTION_STATIC_SEP = booleanPreferencesKey("motion_static_sep")
+        val STREAMING_TRANSLATION = booleanPreferencesKey("streaming_translation")
+        val AUTO_IDENTIFY_SHOW = booleanPreferencesKey("auto_identify_show")
+        val ACTIVE_SHOW_TITLE = stringPreferencesKey("active_show_title")
+        val ACTIVE_SHOW_GLOSSARY = stringPreferencesKey("active_show_glossary")
+        val SHOW_HISTORY_OVERLAY = booleanPreferencesKey("show_history_overlay")
         val HIDE_SAME_LANG = booleanPreferencesKey("hide_same_lang")
         val ENHANCE_CONTRAST = booleanPreferencesKey("enhance_contrast")
         val CAPTURE_INTERVAL_MS = longPreferencesKey("capture_interval_ms")
@@ -64,6 +72,13 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SOURCE_LANG] = updated.sourceLanguage.code
             prefs[Keys.TARGET_LANG] = updated.targetLanguage.code
             prefs[Keys.ENGINE_MODE] = updated.engineMode.name
+            prefs[Keys.OCR_BACKEND] = updated.ocrBackend.name
+            prefs[Keys.MOTION_STATIC_SEP] = updated.enableMotionStaticSeparation
+            prefs[Keys.STREAMING_TRANSLATION] = updated.enableStreamingTranslation
+            prefs[Keys.AUTO_IDENTIFY_SHOW] = updated.autoIdentifyShow
+            prefs[Keys.ACTIVE_SHOW_TITLE] = updated.activeShowTitle
+            prefs[Keys.ACTIVE_SHOW_GLOSSARY] = updated.activeShowGlossary
+            prefs[Keys.SHOW_HISTORY_OVERLAY] = updated.showHistoryOverlay
             prefs[Keys.HIDE_SAME_LANG] = updated.hideSameLanguageSubtitle
             prefs[Keys.ENHANCE_CONTRAST] = updated.enhanceSubtitleContrast
             prefs[Keys.CAPTURE_INTERVAL_MS] = updated.captureIntervalMs
@@ -101,6 +116,9 @@ class SettingsRepository(private val context: Context) {
         val mode = prefs[Keys.ENGINE_MODE]?.let { raw ->
             EngineMode.entries.firstOrNull { it.name == raw }
         } ?: EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE
+        val ocrBackend = prefs[Keys.OCR_BACKEND]?.let { raw ->
+            OcrBackend.entries.firstOrNull { it.name == raw }
+        } ?: OcrBackend.PADDLE_OCR
 
         val rawUpdateRepo = prefs[Keys.UPDATE_REPO]?.trim()
         val resolvedUpdateRepo = if (
@@ -117,6 +135,13 @@ class SettingsRepository(private val context: Context) {
             sourceLanguage = source,
             targetLanguage = target,
             engineMode = mode,
+            ocrBackend = ocrBackend,
+            enableMotionStaticSeparation = prefs[Keys.MOTION_STATIC_SEP] ?: true,
+            enableStreamingTranslation = prefs[Keys.STREAMING_TRANSLATION] ?: true,
+            autoIdentifyShow = prefs[Keys.AUTO_IDENTIFY_SHOW] ?: true,
+            activeShowTitle = prefs[Keys.ACTIVE_SHOW_TITLE] ?: "",
+            activeShowGlossary = prefs[Keys.ACTIVE_SHOW_GLOSSARY] ?: "",
+            showHistoryOverlay = prefs[Keys.SHOW_HISTORY_OVERLAY] ?: true,
             hideSameLanguageSubtitle = prefs[Keys.HIDE_SAME_LANG] ?: true,
             enhanceSubtitleContrast = prefs[Keys.ENHANCE_CONTRAST] ?: true,
             captureIntervalMs = (prefs[Keys.CAPTURE_INTERVAL_MS] ?: 400L).coerceIn(200L, 1500L),

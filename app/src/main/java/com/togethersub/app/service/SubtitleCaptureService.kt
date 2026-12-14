@@ -11,6 +11,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -69,7 +72,17 @@ class SubtitleCaptureService : Service() {
     private var captureJob: Job? = null
     private var translateJob: Job? = null
     private var settingsJob: Job? = null
+    private var showIdentifyJob: Job? = null
     private val translationSeq = AtomicLong(0L)
+
+    private var prevCroppedBitmap: Bitmap? = null
+    @Volatile
+    private var pendingFullScreenScan: Boolean = false
+    @Volatile
+    private var pendingFullScreenScanManual: Boolean = false
+    @Volatile
+    private var autoDialogueIdentifyTried: Boolean = false
+    private val recentDialogueForShowId = ArrayDeque<String>(10)
 
     private var screenWidth = 1080
     private var screenHeight = 1920
@@ -131,6 +144,14 @@ class SubtitleCaptureService : Service() {
                     container.settingsRepository.updateSettings { it.copy(borderHidden = !it.borderHidden) }
                 }
             },
+            onToggleHistory = {
+                serviceScope.launch {
+                    container.settingsRepository.updateSettings { it.copy(showHistoryOverlay = !it.showHistoryOverlay) }
+                }
+            },
+            onIdentifyShow = {
+                requestFullScreenShowScan(manual = true)
+            },
             onOpenApp = {
                 val openIntent = Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -149,6 +170,10 @@ class SubtitleCaptureService : Service() {
             }
             ACTION_TOGGLE_PAUSE -> {
                 togglePause()
+                return START_NOT_STICKY
+            }
+            ACTION_IDENTIFY_SHOW -> {
+                requestFullScreenShowScan(manual = true)
                 return START_NOT_STICKY
             }
         }
@@ -197,6 +222,7 @@ class SubtitleCaptureService : Service() {
         translateJob?.cancel()
         translateJob = null
         lastFrameSignature = null
+        recyclePrevCrop()
         activeSourceText = ""
         pendingCandidateText = ""
         pendingCandidateScore = -1.0
@@ -235,19 +261,33 @@ class SubtitleCaptureService : Service() {
 
         resetRecognitionState(clearContext = true)
         lastPairKey = ""
+        autoDialogueIdentifyTried = false
+        synchronized(recentDialogueForShowId) { recentDialogueForShowId.clear() }
         settingsJob?.cancel()
         settingsJob = serviceScope.launch {
             container.settingsRepository.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
-                val pairKey = "${settings.sourceLanguage.code}->${settings.targetLanguage.code}->${settings.engineMode.name}"
+                val pairKey = "${settings.sourceLanguage.code}->${settings.targetLanguage.code}->${settings.engineMode.name}->${settings.ocrBackend.name}"
                 if (lastPairKey.isNotEmpty() && lastPairKey != pairKey) {
                     resetRecognitionState(clearContext = true)
                 }
                 lastPairKey = pairKey
                 overlayController.show(screenWidth, screenHeight, settings)
                 overlayController.applySettings(settings, isPaused)
+                overlayController.updateHistory(container.subtitleState.value.subtitleHistory)
                 val manager = getSystemService(NotificationManager::class.java)
                 manager?.notify(NOTIFICATION_ID, buildNotification())
+            }
+        }
+
+        // Schedule a one-shot full-screen show scan ~3.5s after launch once the user switches to Togetherly
+        serviceScope.launch {
+            delay(3_500L)
+            if (currentSettings.autoIdentifyShow &&
+                currentSettings.activeShowTitle.isBlank() &&
+                currentSettings.apiKey.isNotBlank()
+            ) {
+                requestFullScreenShowScan(manual = false)
             }
         }
 
@@ -379,7 +419,12 @@ class SubtitleCaptureService : Service() {
             lastOcrAttemptAtMs = nowMs
 
             val t0 = System.currentTimeMillis()
-            val ocrResult = container.ocrCoordinator.processFrame(croppedBitmap, settings)
+            val ocrResult = container.ocrCoordinator.processFrame(
+                bitmap = croppedBitmap,
+                settings = settings,
+                previousBitmap = prevCroppedBitmap
+            )
+            updatePrevCropSnapshot(croppedBitmap)
             if (ocrResult.isFailure) {
                 val msg = ocrResult.exceptionOrNull()?.message ?: "OCR 失败"
                 withContext(Dispatchers.Main) { updateError(msg) }
@@ -483,12 +528,23 @@ class SubtitleCaptureService : Service() {
                 return
             }
 
-            // Launch non-blocking latest-wins translation so slow cross-border network calls NEVER freeze OCR
+            // Launch non-blocking latest-wins translation (with SSE streaming) so slow networks never freeze OCR
             activeSourceText = confirmedOcr.text
+            recordDialogueForShowId(confirmedOcr.text, settings)
             val reqSeq = translationSeq.incrementAndGet()
             translateJob?.cancel()
             translateJob = serviceScope.launch(Dispatchers.IO) {
-                val translationResult = container.translationCoordinator.translateOcrOutput(confirmedOcr, settings)
+                val translationResult = container.translationCoordinator.translateOcrOutput(
+                    ocr = confirmedOcr,
+                    settings = settings,
+                    onPartialUpdate = { partial ->
+                        withContext(Dispatchers.Main) {
+                            if (translationSeq.get() == reqSeq && partial.isNotBlank()) {
+                                overlayController.updateSubtitle(partial, isPaused, confirmedOcr.text)
+                            }
+                        }
+                    }
+                )
                 if (!isActive || translationSeq.get() != reqSeq) {
                     return@launch
                 }
@@ -532,7 +588,9 @@ class SubtitleCaptureService : Service() {
                         }
                     } else {
                         overlayController.updateSubtitle(translated.translatedText, isPaused, confirmedOcr.text)
+                        var updatedHistory = container.subtitleState.value.subtitleHistory
                         container.updateSubtitleState {
+                            updatedHistory = it.appendHistory(confirmedOcr.text, translated.translatedText)
                             it.copy(
                                 recognizedSourceText = confirmedOcr.text,
                                 translatedText = translated.translatedText,
@@ -541,6 +599,7 @@ class SubtitleCaptureService : Service() {
                                 lastEngineLabel = translated.engineLabel,
                                 lastLatencyMs = latencyMs,
                                 errorMessage = null,
+                                subtitleHistory = updatedHistory,
                                 recentLogs = if (translated.fromCache) {
                                     it.recentLogs
                                 } else {
@@ -550,6 +609,7 @@ class SubtitleCaptureService : Service() {
                                 }
                             )
                         }
+                        overlayController.updateHistory(updatedHistory)
                     }
                 }
             }
@@ -594,7 +654,203 @@ class SubtitleCaptureService : Service() {
         val excludeRects = rawExcludeRects.map {
             ImagePreprocessor.scaleRect(it, screenWidth, screenHeight, image.width, image.height)
         }
+        if (pendingFullScreenScan) {
+            pendingFullScreenScan = false
+            val isManual = pendingFullScreenScanManual
+            pendingFullScreenScanManual = false
+            val snapshot = buildFullScreenScanSnapshot(fullBitmap, image.width, image.height, excludeRects)
+            if (snapshot != null) {
+                launchShowIdentification(fullScreenBitmap = snapshot, manualTrigger = isManual)
+            }
+        }
         return ImagePreprocessor.cropAndMask(fullBitmap, captureRect, excludeRects)
+    }
+
+    private fun updatePrevCropSnapshot(cropped: Bitmap) {
+        val prev = prevCroppedBitmap
+        prevCroppedBitmap = runCatching { cropped.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (prev != null && !prev.isRecycled) prev.recycle()
+    }
+
+    private fun recyclePrevCrop() {
+        val prev = prevCroppedBitmap
+        prevCroppedBitmap = null
+        if (prev != null && !prev.isRecycled) prev.recycle()
+    }
+
+    private fun requestFullScreenShowScan(manual: Boolean) {
+        if (showIdentifyJob?.isActive == true) return
+        pendingFullScreenScanManual = manual
+        pendingFullScreenScan = true
+        if (manual) {
+            container.updateSubtitleState {
+                it.copy(
+                    isIdentifyingShow = true,
+                    showIdentifyStatus = "正在扫描全屏画面识别剧集…",
+                    recentLogs = it.appendLog("${nowStamp()} 触发全屏识剧扫描")
+                )
+            }
+        }
+    }
+
+    private fun recordDialogueForShowId(line: String, settings: AppSettings) {
+        val clean = line.trim()
+        if (clean.length < 3) return
+        val shouldTrigger = synchronized(recentDialogueForShowId) {
+            if (recentDialogueForShowId.lastOrNull() != clean) {
+                if (recentDialogueForShowId.size >= 8) recentDialogueForShowId.removeFirst()
+                recentDialogueForShowId.addLast(clean)
+            }
+            settings.autoIdentifyShow &&
+                settings.activeShowTitle.isBlank() &&
+                settings.apiKey.isNotBlank() &&
+                !autoDialogueIdentifyTried &&
+                recentDialogueForShowId.size >= 6 &&
+                showIdentifyJob?.isActive != true
+        }
+        if (shouldTrigger) {
+            autoDialogueIdentifyTried = true
+            launchShowIdentification(fullScreenBitmap = null, manualTrigger = false)
+        }
+    }
+
+    private fun buildFullScreenScanSnapshot(
+        fullBitmap: Bitmap,
+        visibleWidth: Int,
+        visibleHeight: Int,
+        excludeRects: List<com.togethersub.app.model.IntRect>
+    ): Bitmap? {
+        val w = visibleWidth.coerceIn(1, fullBitmap.width)
+        val h = visibleHeight.coerceIn(1, fullBitmap.height)
+        if (w < 64 || h < 64) return null
+        val maxSide = 768
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(w, h).toFloat())
+        val outW = (w * scale).toInt().coerceAtLeast(64)
+        val outH = (h * scale).toInt().coerceAtLeast(64)
+        val croppedVisible = Bitmap.createBitmap(fullBitmap, 0, 0, w, h)
+        val scaled = if (outW != w || outH != h) {
+            Bitmap.createScaledBitmap(croppedVisible, outW, outH, true).also {
+                croppedVisible.recycle()
+            }
+        } else {
+            croppedVisible
+        }
+        val mutable = if (scaled.isMutable) scaled else scaled.copy(Bitmap.Config.ARGB_8888, true).also {
+            scaled.recycle()
+        }
+        val canvas = Canvas(mutable)
+        val maskPaint = Paint().apply { color = Color.BLACK }
+        for (ex in excludeRects) {
+            canvas.drawRect(
+                ex.left * scale,
+                ex.top * scale,
+                ex.right * scale,
+                ex.bottom * scale,
+                maskPaint
+            )
+        }
+        return mutable
+    }
+
+    private fun launchShowIdentification(fullScreenBitmap: Bitmap?, manualTrigger: Boolean) {
+        val settings = currentSettings
+        if (settings.apiKey.isBlank()) {
+            fullScreenBitmap?.recycle()
+            if (manualTrigger) {
+                container.updateSubtitleState {
+                    it.copy(
+                        isIdentifyingShow = false,
+                        showIdentifyStatus = "需要云端 AI API Key 才能自动识剧"
+                    )
+                }
+            }
+            return
+        }
+
+        showIdentifyJob?.cancel()
+        showIdentifyJob = serviceScope.launch(Dispatchers.Default) {
+            try {
+                if (manualTrigger) {
+                    withContext(Dispatchers.Main) {
+                        container.updateSubtitleState {
+                            it.copy(isIdentifyingShow = true, showIdentifyStatus = "正在分析屏幕画面与台词…")
+                        }
+                    }
+                }
+                val screenText = if (fullScreenBitmap != null) {
+                    container.ocrCoordinator.scanFullScreenForTitleText(fullScreenBitmap, settings)
+                } else {
+                    ""
+                }
+                val dialogueCopy = synchronized(recentDialogueForShowId) { recentDialogueForShowId.toList() }
+                if (screenText.isBlank() && dialogueCopy.isEmpty()) {
+                    if (manualTrigger) {
+                        withContext(Dispatchers.Main) {
+                            container.updateSubtitleState {
+                                it.copy(
+                                    isIdentifyingShow = false,
+                                    showIdentifyStatus = "未在屏幕中检测到剧名或台词，请切换到播放页后重试"
+                                )
+                            }
+                        }
+                    }
+                    return@launch
+                }
+
+                val res = container.showContextManager.identifyFromClues(
+                    fullScreenText = screenText,
+                    dialogueSamples = dialogueCopy,
+                    targetLang = settings.targetLanguage,
+                    settings = settings
+                )
+                res.fold(
+                    onSuccess = { profile ->
+                        if (profile.identified && profile.title.isNotBlank()) {
+                            container.settingsRepository.updateSettings { prev ->
+                                prev.copy(
+                                    activeShowTitle = profile.title,
+                                    activeShowGlossary = profile.glossaryPrompt
+                                )
+                            }
+                            withContext(Dispatchers.Main) {
+                                container.updateSubtitleState {
+                                    it.copy(
+                                        isIdentifyingShow = false,
+                                        showIdentifyStatus = "已识别剧集：《${profile.title}》",
+                                        recentLogs = it.appendLog("${nowStamp()} 自动识剧锁定：《${profile.title}》")
+                                    )
+                                }
+                            }
+                        } else if (manualTrigger) {
+                            withContext(Dispatchers.Main) {
+                                container.updateSubtitleState {
+                                    it.copy(
+                                        isIdentifyingShow = false,
+                                        showIdentifyStatus = "暂未确定剧名（可切到含标题的竖屏页再点识剧，或在设置手动输入）"
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        if (manualTrigger) {
+                            withContext(Dispatchers.Main) {
+                                container.updateSubtitleState {
+                                    it.copy(
+                                        isIdentifyingShow = false,
+                                        showIdentifyStatus = "识剧失败：${err.message}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+            } finally {
+                if (fullScreenBitmap != null && !fullScreenBitmap.isRecycled) {
+                    fullScreenBitmap.recycle()
+                }
+            }
+        }
     }
 
     private fun togglePause() {
@@ -692,6 +948,9 @@ class SubtitleCaptureService : Service() {
     private fun stopSelfAndCleanup() {
         captureJob?.cancel()
         settingsJob?.cancel()
+        showIdentifyJob?.cancel()
+        showIdentifyJob = null
+        pendingFullScreenScan = false
         resetRecognitionState(clearContext = true)
         container.updateCropPreview(null)
         overlayController.hide()
@@ -734,6 +993,7 @@ class SubtitleCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val ACTION_STOP = "com.togethersub.app.ACTION_STOP"
         const val ACTION_TOGGLE_PAUSE = "com.togethersub.app.ACTION_TOGGLE_PAUSE"
+        const val ACTION_IDENTIFY_SHOW = "com.togethersub.app.ACTION_IDENTIFY_SHOW"
         private const val CHANNEL_ID = "togethersub_capture_channel"
         private const val NOTIFICATION_ID = 4201
     }

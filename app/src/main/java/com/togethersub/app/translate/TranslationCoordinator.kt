@@ -25,7 +25,8 @@ class TranslationCoordinator(
 
     suspend fun translateOcrOutput(
         ocr: OcrOutput,
-        settings: AppSettings
+        settings: AppSettings,
+        onPartialUpdate: (suspend (String) -> Unit)? = null
     ): Result<TranslationResult?> = runCatching {
         if (ocr.alreadyTranslated) {
             return@runCatching TranslationResult(
@@ -44,9 +45,11 @@ class TranslationCoordinator(
             return@runCatching null
         }
 
+        val showPrompt = buildShowContextPrompt(settings)
+        val showHash = if (showPrompt.isBlank()) "" else ":s${showPrompt.hashCode()}"
         val useCloud = settings.engineMode == EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE &&
             settings.apiKey.isNotBlank()
-        val modeTag = if (useCloud) "cloud:${settings.apiModel}" else "offline"
+        val modeTag = if (useCloud) "cloud:${settings.apiModel}$showHash" else "offline"
 
         cache.get(ocr.text, resolvedSource, settings.targetLanguage, modeTag)?.let { cached ->
             return@runCatching TranslationResult(
@@ -59,7 +62,6 @@ class TranslationCoordinator(
 
         if (useCloud) {
             val nowMs = System.currentTimeMillis()
-            // During brief cooldown after consecutive cross-border cloud timeouts, serve instant offline ML Kit if ready
             if (nowMs < cloudCooldownUntilMs) {
                 val quickOffline = mlKitEngine.translateIfDownloaded(
                     text = ocr.text,
@@ -87,7 +89,10 @@ class TranslationCoordinator(
                     targetLang = settings.targetLanguage,
                     baseUrl = settings.apiBaseUrl,
                     apiKey = settings.apiKey,
-                    model = candidateModel
+                    model = candidateModel,
+                    showContextPrompt = showPrompt,
+                    enableStreaming = settings.enableStreamingTranslation,
+                    onPartialUpdate = onPartialUpdate
                 )
                 if (cloudResult.isSuccess) {
                     consecutiveCloudFailures = 0
@@ -95,10 +100,11 @@ class TranslationCoordinator(
                     val text = cloudResult.getOrNull().orEmpty()
                     if (text.isNotBlank()) {
                         cache.put(ocr.text, resolvedSource, settings.targetLanguage, modeTag, text)
+                        val streamTag = if (settings.enableStreamingTranslation && onPartialUpdate != null) "⚡" else ""
                         return@runCatching TranslationResult(
                             translatedText = text,
                             resolvedSourceLanguage = resolvedSource,
-                            engineLabel = "${ocr.engineTag} → 云端 ($candidateModel)"
+                            engineLabel = "${ocr.engineTag} → 云端$streamTag ($candidateModel)"
                         )
                     }
                 } else {
@@ -175,6 +181,16 @@ class TranslationCoordinator(
                 return listOf(primary)
             }
             return (listOf(primary) + SILICONFLOW_FREE_BACKUPS).distinct()
+        }
+
+        fun buildShowContextPrompt(settings: AppSettings): String {
+            val title = settings.activeShowTitle.trim()
+            val glossary = settings.activeShowGlossary.trim()
+            if (title.isEmpty() && glossary.isEmpty()) return ""
+            return buildString {
+                if (title.isNotEmpty()) append("Title: $title\n")
+                if (glossary.isNotEmpty()) append(glossary)
+            }.trim()
         }
     }
 }

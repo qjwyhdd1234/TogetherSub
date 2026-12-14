@@ -5,6 +5,7 @@ import com.togethersub.app.data.OfflineModelManager
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
+import com.togethersub.app.model.OcrBackend
 import com.togethersub.app.model.ScriptDetector
 
 data class OcrOutput(
@@ -16,6 +17,7 @@ data class OcrOutput(
 )
 
 class OcrCoordinator(
+    private val paddleOcrEngine: PaddleOcrEngine,
     private val mlKitOcrEngine: MlKitOcrEngine,
     private val tesseractOcrEngine: TesseractOcrEngine,
     private val cloudVisionOcrEngine: CloudVisionOcrEngine,
@@ -24,7 +26,8 @@ class OcrCoordinator(
 
     suspend fun processFrame(
         bitmap: Bitmap,
-        settings: AppSettings
+        settings: AppSettings,
+        previousBitmap: Bitmap? = null
     ): Result<OcrOutput?> = runCatching {
         if (settings.engineMode == EngineMode.CLOUD_VISION_DIRECT &&
             settings.visionApiKey.isNotBlank()
@@ -52,7 +55,17 @@ class OcrCoordinator(
             }
         }
 
-        val candidate = recognizeLocally(bitmap, settings) ?: return@runCatching null
+        val candidate = if (settings.ocrBackend == OcrBackend.PADDLE_OCR && paddleOcrEngine.isBundledAvailable()) {
+            val paddleRes = runCatching { recognizeWithPaddle(bitmap, previousBitmap, settings) }
+            if (paddleRes.isSuccess) {
+                paddleRes.getOrNull()
+            } else {
+                recognizeWithLegacyEngines(bitmap, previousBitmap, settings)
+            }
+        } else {
+            recognizeWithLegacyEngines(bitmap, previousBitmap, settings)
+        } ?: return@runCatching null
+
         OcrOutput(
             text = candidate.text,
             detectedLanguage = candidate.detectedLanguage,
@@ -62,7 +75,107 @@ class OcrCoordinator(
         )
     }
 
-    private suspend fun recognizeLocally(bitmap: Bitmap, settings: AppSettings): OcrCandidate? {
+    /**
+     * Scans a full-screen frame to extract visible title / episode text for auto show detection.
+     */
+    suspend fun scanFullScreenForTitleText(
+        fullScreenBitmap: Bitmap,
+        settings: AppSettings
+    ): String {
+        if (settings.ocrBackend == OcrBackend.PADDLE_OCR && paddleOcrEngine.isBundledAvailable()) {
+            val paddleText = runCatching { paddleOcrEngine.recognizeFullScreenTitles(fullScreenBitmap) }.getOrNull()
+            if (!paddleText.isNullOrBlank()) return paddleText
+        }
+        return runCatching { mlKitOcrEngine.recognize(fullScreenBitmap) }.getOrDefault("")
+    }
+
+    private suspend fun recognizeWithPaddle(
+        bitmap: Bitmap,
+        previousBitmap: Bitmap?,
+        settings: AppSettings
+    ): OcrCandidate? {
+        val pass1 = paddleOcrEngine.recognizeSubtitle(bitmap, settings.sourceLanguage)
+        var bestCandidate = toPaddleCandidate(pass1, settings.sourceLanguage)
+        val pass1CleanStats = bestCandidate?.text?.let { ScriptDetector.analyze(it) }
+
+        val shouldTryMotionRescue = settings.enableMotionStaticSeparation &&
+            previousBitmap != null && (
+                bestCandidate == null ||
+                    (pass1 != null && pass1.confidence < 0.78f) ||
+                    (pass1CleanStats != null && pass1CleanStats.junkCount > 0) ||
+                    (settings.sourceLanguage == AppLanguage.ZH && (pass1CleanStats?.cjkCount ?: 0) == 0)
+                )
+
+        if (shouldTryMotionRescue) {
+            val motionStrip = ImagePreprocessor.buildMotionSuppressedStrip(previousBitmap, bitmap)
+            if (motionStrip != null) {
+                try {
+                    val passMotion = paddleOcrEngine.recognizeSubtitle(motionStrip, settings.sourceLanguage)
+                    val motionCandidate = toPaddleCandidate(
+                        passMotion?.copy(engineTag = "${passMotion.engineTag} · 动静分离"),
+                        settings.sourceLanguage
+                    )
+                    if (motionCandidate != null &&
+                        (bestCandidate == null || motionCandidate.qualityScore > bestCandidate.qualityScore + 1.2)
+                    ) {
+                        bestCandidate = motionCandidate
+                    }
+                } finally {
+                    if (!motionStrip.isRecycled) motionStrip.recycle()
+                }
+            }
+        }
+
+        // High-contrast bright-glyph rescue ONLY when raw RGB and motion-suppressed passes both missed
+        if (bestCandidate == null && settings.enhanceSubtitleContrast) {
+            val isolated = ImagePreprocessor.prepareHighContrastSubtitleStrip(
+                source = bitmap,
+                enhanceContrast = true,
+                targetHeightDesired = 200,
+                isolateGlyphColors = true
+            )
+            try {
+                val passContrast = paddleOcrEngine.recognizeSubtitle(isolated, settings.sourceLanguage)
+                bestCandidate = toPaddleCandidate(
+                    passContrast?.copy(engineTag = "${passContrast.engineTag} · 增强"),
+                    settings.sourceLanguage
+                )
+            } finally {
+                if (isolated !== bitmap && !isolated.isRecycled) isolated.recycle()
+            }
+        }
+
+        return bestCandidate
+    }
+
+    private fun toPaddleCandidate(
+        output: PaddleOcrOutput?,
+        preference: AppLanguage
+    ): OcrCandidate? {
+        if (output == null || output.text.isBlank()) return null
+        val cleaned = OcrTextPostProcessor.cleanSubtitleText(output.text)
+        if (cleaned.isEmpty()) return null
+        val stats = ScriptDetector.analyze(cleaned)
+        if (preference == AppLanguage.ZH && stats.cjkCount == 0 && stats.latinCount <= 2) return null
+        if (preference == AppLanguage.RU && stats.cyrillicCount == 0 && stats.latinCount <= 2) return null
+
+        val lang = ScriptDetector.detectLikelyLanguage(cleaned)
+        val baseScore = ScriptDetector.scoreOcrQuality(cleaned, preference)
+        if (baseScore <= 0.0) return null
+        val confBonus = (output.confidence * 10.0).coerceIn(0.0, 10.0)
+        return OcrCandidate(
+            text = cleaned,
+            detectedLanguage = lang,
+            engineTag = output.engineTag,
+            qualityScore = baseScore + confBonus
+        )
+    }
+
+    private suspend fun recognizeWithLegacyEngines(
+        bitmap: Bitmap,
+        previousBitmap: Bitmap?,
+        settings: AppSettings
+    ): OcrCandidate? {
         val hasRus = offlineModelManager.isTesseractModelDownloaded(AppLanguage.RU)
         val hasEng = offlineModelManager.isTesseractModelDownloaded(AppLanguage.EN)
         val hasChi = offlineModelManager.isTesseractModelDownloaded(AppLanguage.ZH)
@@ -84,7 +197,7 @@ class OcrCoordinator(
             }
 
             AppLanguage.ZH -> {
-                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, settings, AppLanguage.ZH)
+                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, previousBitmap, settings, AppLanguage.ZH)
                 val tessRes = if (mlRaw.isNullOrBlank() && hasChi) {
                     tesseractOcrEngine.recognize(bitmap, "chi_sim", settings.enhanceSubtitleContrast)
                 } else {
@@ -122,11 +235,10 @@ class OcrCoordinator(
             }
 
             AppLanguage.AUTO -> {
-                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, settings, AppLanguage.AUTO)
+                val (mlResult, mlRaw) = recognizeChineseWithDualPass(bitmap, previousBitmap, settings, AppLanguage.AUTO)
                 val mlClean = mlRaw?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
                 val mlStats = ScriptDetector.analyze(mlClean)
 
-                // Fast path only when Chinese is unmistakable (avoids Cyrillic lookalikes like "П Д" short-circuiting)
                 if (mlStats.cjkCount >= 4 && mlStats.latinCount <= 1 && mlStats.junkCount == 0) {
                     return OcrTextPostProcessor.chooseBestCandidate(mlRaw, null, AppLanguage.AUTO)
                 }
@@ -154,13 +266,9 @@ class OcrCoordinator(
         }
     }
 
-    /**
-     * Runs ML Kit on the cleanly upscaled RGB strip first (best for natural bright indoor scenes
-     * like sitcoms with outlined subtitles), and ONLY runs bright-glyph isolation Pass 2 as a
-     * rescue fallback when Pass 1 missed the subtitle or returned noisy/non-CJK artifacts.
-     */
     private suspend fun recognizeChineseWithDualPass(
         bitmap: Bitmap,
+        previousBitmap: Bitmap?,
         settings: AppSettings,
         preference: AppLanguage
     ): Pair<Result<String>, String?> {
@@ -169,13 +277,35 @@ class OcrCoordinator(
         val clean1 = raw1?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
         val stats1 = ScriptDetector.analyze(clean1)
 
-        val shouldRunRescuePass = settings.enhanceSubtitleContrast && (
+        val shouldRunRescuePass = (settings.enhanceSubtitleContrast || settings.enableMotionStaticSeparation) && (
             clean1.isEmpty() ||
                 stats1.junkCount > 0 ||
                 (preference == AppLanguage.ZH && stats1.cjkCount == 0)
             )
 
         if (!shouldRunRescuePass) {
+            return pass1Result to raw1
+        }
+
+        if (settings.enableMotionStaticSeparation && previousBitmap != null) {
+            val motionStrip = ImagePreprocessor.buildMotionSuppressedStrip(previousBitmap, bitmap)
+            if (motionStrip != null) {
+                try {
+                    val motionRes = runMlKitSafely(motionStrip)
+                    val motionRaw = motionRes.getOrNull()
+                    val motionClean = motionRaw?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
+                    if (motionClean.isNotEmpty() &&
+                        (clean1.isEmpty() || ScriptDetector.scoreOcrQuality(motionClean, preference) > ScriptDetector.scoreOcrQuality(clean1, preference) + 1.5)
+                    ) {
+                        return motionRes to motionRaw
+                    }
+                } finally {
+                    if (!motionStrip.isRecycled) motionStrip.recycle()
+                }
+            }
+        }
+
+        if (!settings.enhanceSubtitleContrast) {
             return pass1Result to raw1
         }
 
@@ -226,6 +356,7 @@ class OcrCoordinator(
     }
 
     suspend fun release() {
+        paddleOcrEngine.release()
         mlKitOcrEngine.close()
         tesseractOcrEngine.release()
     }

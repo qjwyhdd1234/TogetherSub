@@ -34,8 +34,8 @@ android {
         applicationId = "com.togethersub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 8
+        versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DEFAULT_API_KEY", "\"$defaultSiliconFlowKey\"")
@@ -121,7 +121,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.play.services)
 
-    // Offline OCR (Chinese + English via ML Kit; Russian + fallback via Tesseract4Android)
+    // Offline OCR (PaddleOCR PP-OCRv5 Mobile via ONNX Runtime + ML Kit & Tesseract fallback)
+    implementation(libs.onnxruntime.android)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.tesseract4android)
@@ -131,4 +132,5 @@ dependencies {
     implementation(libs.mlkit.translate)
 
     testImplementation(libs.junit)
+    testImplementation(libs.onnxruntime.jvm)
 }

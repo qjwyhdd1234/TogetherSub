@@ -34,6 +34,26 @@ enum class EngineMode(
     )
 }
 
+enum class OcrBackend(
+    val title: String,
+    val subtitle: String
+) {
+    PADDLE_OCR(
+        title = "PaddleOCR PP-OCRv5（推荐默认）",
+        subtitle = "离线内置中/英/俄高精度影视字幕模型，抗花背景和描边能力最强"
+    ),
+    MLKIT_TESSERACT(
+        title = "ML Kit + Tesseract（兼容备用）",
+        subtitle = "原版轻量引擎，适合作为老机型或极端场景的对比备用"
+    )
+}
+
+data class SubtitleHistoryItem(
+    val sourceText: String,
+    val translatedText: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 /**
  * Normalized screen-space rectangle in [0f, 1f] coordinates so portrait & landscape
  * Togetherly layouts remain consistent across different device resolutions.
@@ -170,6 +190,13 @@ data class AppSettings(
     val sourceLanguage: AppLanguage = AppLanguage.AUTO,
     val targetLanguage: AppLanguage = AppLanguage.defaultForSystemLocale(),
     val engineMode: EngineMode = EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE,
+    val ocrBackend: OcrBackend = OcrBackend.PADDLE_OCR,
+    val enableMotionStaticSeparation: Boolean = true,
+    val enableStreamingTranslation: Boolean = true,
+    val autoIdentifyShow: Boolean = true,
+    val activeShowTitle: String = "",
+    val activeShowGlossary: String = "",
+    val showHistoryOverlay: Boolean = true,
     val hideSameLanguageSubtitle: Boolean = true,
     val enhanceSubtitleContrast: Boolean = true,
     val captureIntervalMs: Long = 400L,

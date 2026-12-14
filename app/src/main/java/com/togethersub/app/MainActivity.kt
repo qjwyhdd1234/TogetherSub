@@ -185,6 +185,13 @@ class MainActivity : ComponentActivity() {
                                     onSelectSource = { viewModel.setSourceLanguage(it) },
                                     onSelectTarget = { viewModel.setTargetLanguage(it) },
                                     onSwapLanguages = { viewModel.swapLanguages() },
+                                    onIdentifyShow = {
+                                        startService(
+                                            Intent(this@MainActivity, SubtitleCaptureService::class.java)
+                                                .setAction(SubtitleCaptureService.ACTION_IDENTIFY_SHOW)
+                                        )
+                                    },
+                                    onClearShow = { viewModel.clearActiveShow() },
                                     onGoToModels = { selectedTab = 1 }
                                 )
 
@@ -201,12 +208,22 @@ class MainActivity : ComponentActivity() {
 
                                 else -> SettingsScreen(
                                     settings = settings,
+                                    subtitleState = subtitleState,
                                     isTesting = isTesting,
                                     testResultMessage = testMsg,
                                     updateState = updateState,
                                     onSelectUiLanguage = { viewModel.setUiLanguage(it) },
                                     onSelectEngineMode = { viewModel.setEngineMode(it) },
+                                    onSelectOcrBackend = { viewModel.setOcrBackend(it) },
                                     onUpdateSettings = { viewModel.updateSettings(it) },
+                                    onGenerateShowGlossary = { viewModel.generateGlossaryForTitle(it) },
+                                    onIdentifyShowNow = {
+                                        startService(
+                                            Intent(this@MainActivity, SubtitleCaptureService::class.java)
+                                                .setAction(SubtitleCaptureService.ACTION_IDENTIFY_SHOW)
+                                        )
+                                    },
+                                    onClearShow = { viewModel.clearActiveShow() },
                                     onResetPositions = { viewModel.resetPositionsForTogetherly() },
                                     onTestPipeline = { text, lang ->
                                         viewModel.testTranslationPipeline(text, lang)

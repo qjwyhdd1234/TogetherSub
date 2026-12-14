@@ -3,6 +3,7 @@ package com.togethersub.app
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
+import com.togethersub.app.model.OcrBackend
 import com.togethersub.app.translate.TranslationCoordinator
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,6 +29,11 @@ class SettingsDefaultsTest {
         assertEquals("https://gitcode.com/qjwyhdd/TogetherSub", defaults.updateRepo)
         assertEquals(true, defaults.autoCheckUpdates)
         assertEquals(true, defaults.anchorSubtitleAbove)
+        assertEquals(OcrBackend.PADDLE_OCR, defaults.ocrBackend)
+        assertEquals(true, defaults.enableMotionStaticSeparation)
+        assertEquals(true, defaults.enableStreamingTranslation)
+        assertEquals(true, defaults.autoIdentifyShow)
+        assertEquals(true, defaults.showHistoryOverlay)
     }
 
     @Test

@@ -9,6 +9,7 @@ import android.view.WindowManager
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.IntRect
 import com.togethersub.app.model.NormalizedRect
+import com.togethersub.app.model.SubtitleHistoryItem
 import com.togethersub.app.model.SubtitlePosition
 import com.togethersub.app.ocr.ImagePreprocessor
 import com.togethersub.app.ui.i18n.AppI18n
@@ -23,6 +24,8 @@ class OverlayController(
     private val onTogglePause: () -> Unit,
     private val onToggleLock: () -> Unit,
     private val onToggleBorder: () -> Unit,
+    private val onToggleHistory: () -> Unit,
+    private val onIdentifyShow: () -> Unit,
     private val onOpenApp: () -> Unit,
     private val onStopService: () -> Unit
 ) {
@@ -38,6 +41,9 @@ class OverlayController(
 
     private var dockView: FloatingDockView? = null
     private var dockParams: WindowManager.LayoutParams? = null
+
+    private var historyView: SubtitleHistoryView? = null
+    private var historyParams: WindowManager.LayoutParams? = null
 
     private var currentSettings: AppSettings = AppSettings()
     private var isShowing = false
@@ -93,7 +99,7 @@ class OverlayController(
             syncLayoutState(cRect.left, cRect.top, cRect.width, cRect.height)
             hintLabel = initialStrings.overlayBoxHint
             isLocked = settings.overlayLocked
-            isBorderHidden = settings.borderHidden
+            isBorderHidden = effectiveBorderHidden(settings)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 refreshCachedWindowRects()
             }
@@ -176,12 +182,52 @@ class OverlayController(
             onTogglePause = onTogglePause,
             onToggleLock = onToggleLock,
             onToggleBorder = onToggleBorder,
+            onToggleHistory = onToggleHistory,
+            onIdentifyShow = onIdentifyShow,
             onOpenApp = onOpenApp,
             onStopService = onStopService
         ).apply {
             updateScreenSize(screenWidth, screenHeight)
             syncPosition(dX, dY)
-            updateStates(false, settings.overlayLocked, settings.borderHidden, initialStrings)
+            updateStates(
+                isPaused = false,
+                isLocked = settings.overlayLocked,
+                isBorderHidden = effectiveBorderHidden(settings),
+                showHistory = settings.showHistoryOverlay,
+                strings = initialStrings
+            )
+        }
+
+        val hView = SubtitleHistoryView(
+            context = context,
+            onMove = { x, y ->
+                historyParams?.let { hp ->
+                    hp.x = x
+                    hp.y = y
+                    safeUpdateView(historyView, hp)
+                    refreshCachedWindowRects()
+                }
+            },
+            onCloseRequested = onToggleHistory
+        )
+        val hWidth = hView.recommendedWidthPx(screenWidth, screenHeight)
+        val hMargin = (8f * context.resources.displayMetrics.density).roundToInt()
+        val hX = (screenWidth - hWidth - hMargin).coerceAtLeast(0)
+        val hY = (screenHeight * 0.14f).roundToInt()
+        val hParams = createBaseOverlayParams(
+            x = hX,
+            y = hY,
+            width = hWidth,
+            height = WindowManager.LayoutParams.WRAP_CONTENT,
+            touchable = !settings.overlayLocked
+        )
+        hView.apply {
+            updateScreenSize(screenWidth, screenHeight)
+            syncCoordinates(hX, hY)
+            applySettings(settings)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                refreshCachedWindowRects()
+            }
         }
 
         captureView = cView
@@ -190,9 +236,12 @@ class OverlayController(
         subtitleParams = sParams
         dockView = dView
         dockParams = dParams
+        historyView = hView
+        historyParams = hParams
 
         windowManager.addView(cView, cParams)
         windowManager.addView(sView, sParams)
+        windowManager.addView(hView, hParams)
         windowManager.addView(dView, dParams)
         isShowing = true
         cView.post { refreshCachedWindowRects() }
@@ -208,6 +257,18 @@ class OverlayController(
         captureView?.updateScreenSize(width, height)
         subtitleView?.updateScreenSize(width, height)
         dockView?.updateScreenSize(width, height)
+        historyView?.let { hv ->
+            hv.updateScreenSize(width, height)
+            historyParams?.let { hp ->
+                val hWidth = hv.recommendedWidthPx(width, height)
+                val hMargin = (8f * context.resources.displayMetrics.density).roundToInt()
+                hp.width = hWidth
+                hp.x = (width - hWidth - hMargin).coerceAtLeast(0)
+                hp.y = (height * 0.14f).roundToInt()
+                hv.syncCoordinates(hp.x, hp.y)
+                safeUpdateView(hv, hp)
+            }
+        }
 
         val cRect = activeNormalizedCaptureRect(settings).toPixelBounds(width, height)
         captureParams?.let { cp ->
@@ -242,9 +303,10 @@ class OverlayController(
         currentSettings = settings
         val strings = AppI18n.forSetting(settings.uiLanguage)
 
+        val borderHiddenNow = effectiveBorderHidden(settings)
         captureView?.hintLabel = strings.overlayBoxHint
         captureView?.isLocked = settings.overlayLocked
-        captureView?.isBorderHidden = settings.borderHidden
+        captureView?.isBorderHidden = borderHiddenNow
         captureParams?.let { cp ->
             cp.flags = buildFlags(touchable = !settings.overlayLocked)
             safeUpdateView(captureView, cp)
@@ -256,17 +318,34 @@ class OverlayController(
             safeUpdateView(subtitleView, sp)
         }
 
+        historyView?.applySettings(settings)
+        historyParams?.let { hp ->
+            hp.flags = buildFlags(touchable = !settings.overlayLocked)
+            safeUpdateView(historyView, hp)
+        }
+
         if (settings.anchorSubtitleAbove) {
             repositionSubtitleAboveCapture(currentCaptureRectForAnchor(settings))
         }
 
-        dockView?.updateStates(isPaused, settings.overlayLocked, settings.borderHidden, strings)
+        dockView?.updateStates(
+            isPaused = isPaused,
+            isLocked = settings.overlayLocked,
+            isBorderHidden = borderHiddenNow,
+            showHistory = settings.showHistoryOverlay,
+            strings = strings
+        )
         captureView?.post { refreshCachedWindowRects() }
     }
 
     fun updateSubtitle(text: String, isPaused: Boolean, sourceText: String = "") {
         subtitleView?.updateSubtitle(text, isPaused, sourceText)
         subtitleView?.post { refreshCachedWindowRects() }
+    }
+
+    fun updateHistory(items: List<SubtitleHistoryItem>) {
+        historyView?.updateItems(items)
+        historyView?.post { refreshCachedWindowRects() }
     }
 
     fun getActiveCapturePixelRect(settings: AppSettings): IntRect {
@@ -278,12 +357,17 @@ class OverlayController(
                 activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
             }
         }
-        return if (settings.borderHidden) {
+        return if (effectiveBorderHidden(settings)) {
             raw
         } else {
             val insetPx = (4f * context.resources.displayMetrics.density).roundToInt()
             ImagePreprocessor.insetRect(raw, insetPx)
         }
+    }
+
+    private fun effectiveBorderHidden(settings: AppSettings): Boolean {
+        // Locking for distraction-free viewing automatically hides the dashed blue frame
+        return settings.borderHidden || settings.overlayLocked
     }
 
     fun getSelfOverlayRects(): List<IntRect> {
@@ -315,7 +399,13 @@ class OverlayController(
                 list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
             }
         }
-        if (cv != null && cv.isAttachedToWindow && !currentSettings.borderHidden && !currentSettings.overlayLocked &&
+        historyView?.let { v ->
+            if (v.isAttachedToWindow && v.visibility == View.VISIBLE && v.width > 0 && v.height > 0) {
+                v.getLocationOnScreen(loc)
+                list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
+            }
+        }
+        if (cv != null && cv.isAttachedToWindow && !effectiveBorderHidden(currentSettings) &&
             cv.width > 0 && cv.height > 0
         ) {
             cv.getLocationOnScreen(loc)
@@ -334,11 +424,12 @@ class OverlayController(
 
     fun hide() {
         if (!isShowing) return
-        listOf(captureView, subtitleView, dockView).forEach { v ->
+        listOf(captureView, subtitleView, historyView, dockView).forEach { v ->
             if (v != null) runCatching { windowManager.removeViewImmediate(v) }
         }
         captureView = null
         subtitleView = null
+        historyView = null
         dockView = null
         cachedCaptureScreenRect = null
         cachedSelfOverlayRects = emptyList()

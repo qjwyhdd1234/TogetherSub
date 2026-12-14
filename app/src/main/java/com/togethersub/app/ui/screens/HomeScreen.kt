@@ -89,6 +89,8 @@ fun HomeScreen(
     onSelectSource: (AppLanguage) -> Unit,
     onSelectTarget: (AppLanguage) -> Unit,
     onSwapLanguages: () -> Unit,
+    onIdentifyShow: () -> Unit,
+    onClearShow: () -> Unit,
     onGoToModels: () -> Unit
 ) {
     val s = LocalUiStrings.current
@@ -406,6 +408,86 @@ fun HomeScreen(
                             onClick = { onSelectTarget(lang) },
                             label = { Text("${s.languageName(lang)} (${lang.nativeName})") }
                         )
+                    }
+                }
+            }
+        }
+
+        // Active TV show / movie context quick strip
+        if (settings.activeShowTitle.isNotBlank() ||
+            subtitleState.showIdentifyStatus.isNotBlank() ||
+            subtitleState.isServiceRunning
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (settings.activeShowTitle.isNotBlank()) {
+                                "${s.showContextSectionTitle}: 《${settings.activeShowTitle}》"
+                            } else {
+                                s.showContextSectionTitle
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (subtitleState.isIdentifyingShow) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    if (subtitleState.showIdentifyStatus.isNotBlank()) {
+                        Text(
+                            text = subtitleState.showIdentifyStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (settings.activeShowGlossary.isNotBlank()) {
+                        Text(
+                            text = settings.activeShowGlossary.take(180),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (subtitleState.isServiceRunning) {
+                            FilledTonalButton(
+                                onClick = onIdentifyShow,
+                                enabled = !subtitleState.isIdentifyingShow,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(s.showScanNowBtn)
+                            }
+                        }
+                        if (settings.activeShowTitle.isNotBlank() || settings.activeShowGlossary.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = onClearShow,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(s.showClearBtn)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onGoToSettings,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(s.dockSettings)
+                            }
+                        }
                     }
                 }
             }

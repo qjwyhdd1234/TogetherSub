@@ -8,9 +8,11 @@ import com.togethersub.app.model.SubtitleState
 import com.togethersub.app.ocr.CloudVisionOcrEngine
 import com.togethersub.app.ocr.MlKitOcrEngine
 import com.togethersub.app.ocr.OcrCoordinator
+import com.togethersub.app.ocr.PaddleOcrEngine
 import com.togethersub.app.ocr.TesseractOcrEngine
 import com.togethersub.app.translate.MlKitTranslationEngine
 import com.togethersub.app.translate.OpenAiTranslationEngine
+import com.togethersub.app.translate.ShowContextManager
 import com.togethersub.app.translate.TranslationCache
 import com.togethersub.app.translate.TranslationCoordinator
 import com.togethersub.app.updater.AppUpdater
@@ -40,11 +42,13 @@ class AppContainer(app: Application) {
     val offlineModelManager = OfflineModelManager(app, httpClient)
     val appUpdater = AppUpdater(app, httpClient)
 
+    val paddleOcrEngine = PaddleOcrEngine(app)
     val mlKitOcrEngine = MlKitOcrEngine()
     val tesseractOcrEngine = TesseractOcrEngine(offlineModelManager)
     val cloudVisionOcrEngine = CloudVisionOcrEngine(translationHttpClient)
 
     val ocrCoordinator = OcrCoordinator(
+        paddleOcrEngine = paddleOcrEngine,
         mlKitOcrEngine = mlKitOcrEngine,
         tesseractOcrEngine = tesseractOcrEngine,
         cloudVisionOcrEngine = cloudVisionOcrEngine,
@@ -54,6 +58,7 @@ class AppContainer(app: Application) {
     val translationCache = TranslationCache()
     val mlKitTranslationEngine = MlKitTranslationEngine()
     val openAiTranslationEngine = OpenAiTranslationEngine(translationHttpClient)
+    val showContextManager = ShowContextManager(httpClient)
 
     val translationCoordinator = TranslationCoordinator(
         cache = translationCache,
