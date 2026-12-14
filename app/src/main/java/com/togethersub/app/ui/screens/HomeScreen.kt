@@ -1,5 +1,7 @@
 package com.togethersub.app.ui.screens
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -64,6 +69,7 @@ import com.togethersub.app.ui.i18n.LocalUiStrings
 fun HomeScreen(
     settings: AppSettings,
     subtitleState: SubtitleState,
+    latestCropPreview: Bitmap?,
     models: List<OfflineModelItem>,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
@@ -498,6 +504,25 @@ fun HomeScreen(
                         text = "${s.hintPrefix}${subtitleState.errorMessage}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (latestCropPreview != null && !latestCropPreview.isRecycled) {
+                    Text(
+                        text = s.cropPreviewLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Image(
+                        bitmap = latestCropPreview.asImageBitmap(),
+                        contentDescription = s.cropPreviewLabel,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp, max = 96.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(8.dp))
+                            .background(Color.Black)
                     )
                 }
 

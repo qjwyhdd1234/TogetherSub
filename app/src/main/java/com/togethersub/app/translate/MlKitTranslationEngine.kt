@@ -1,7 +1,9 @@
 package com.togethersub.app.translate
 
 import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -33,6 +35,29 @@ class MlKitTranslationEngine {
             "en" -> AppLanguage.EN
             else -> scriptLang ?: AppLanguage.EN
         }
+    }
+
+    suspend fun isPairDownloaded(sourceLang: AppLanguage, targetLang: AppLanguage): Boolean {
+        val srcCode = OfflineModelManager.toMlKitLangCode(sourceLang) ?: return false
+        val dstCode = OfflineModelManager.toMlKitLangCode(targetLang) ?: return false
+        if (srcCode == dstCode) return true
+        val downloaded = runCatching {
+            RemoteModelManager.getInstance()
+                .getDownloadedModels(TranslateRemoteModel::class.java)
+                .await()
+                .map { it.language }
+                .toSet()
+        }.getOrDefault(emptySet())
+        return srcCode in downloaded && dstCode in downloaded
+    }
+
+    suspend fun translateIfDownloaded(
+        text: String,
+        sourceLang: AppLanguage,
+        targetLang: AppLanguage
+    ): Result<String>? {
+        if (!isPairDownloaded(sourceLang, targetLang)) return null
+        return translate(text, sourceLang, targetLang)
     }
 
     suspend fun translate(

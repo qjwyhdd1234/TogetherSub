@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
             TogetherSubTheme {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val subtitleState by viewModel.subtitleState.collectAsStateWithLifecycle()
+                val latestCropPreview by viewModel.latestCropPreview.collectAsStateWithLifecycle()
                 val models by viewModel.models.collectAsStateWithLifecycle()
                 val hasOverlay by viewModel.hasOverlayPermission.collectAsStateWithLifecycle()
                 val hasNotif by viewModel.hasNotificationPermission.collectAsStateWithLifecycle()
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
                                 0 -> HomeScreen(
                                     settings = settings,
                                     subtitleState = subtitleState,
+                                    latestCropPreview = latestCropPreview,
                                     models = models,
                                     hasOverlayPermission = hasOverlay,
                                     hasNotificationPermission = hasNotif,

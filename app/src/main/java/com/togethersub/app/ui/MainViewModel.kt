@@ -3,6 +3,7 @@ package com.togethersub.app.ui
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -68,6 +69,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val subtitleState: StateFlow<SubtitleState> = container.subtitleState
 
+    val latestCropPreview: StateFlow<Bitmap?> = container.latestCropPreview
+
     private val _models = MutableStateFlow<List<OfflineModelItem>>(emptyList())
     val models: StateFlow<List<OfflineModelItem>> = _models.asStateFlow()
 
@@ -111,9 +114,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _models.value = initialItems
 
             val currentSettings = container.settingsRepository.settingsFlow.first()
-            if (currentSettings.apiKey.isNotBlank()) {
+            val hasCloudKey = currentSettings.apiKey.isNotBlank()
+            if (hasCloudKey) {
+                // Cloud AI is immediately usable; still pre-fetch offline packs silently as instant fallback
                 _autoPrepState.value = AutoPrepState.READY
-                return@launch
             }
 
             val neededTrans = initialItems.filter {
@@ -131,7 +135,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _models.value = container.offlineModelManager.getAllModelItems()
-            _autoPrepState.value = if (anyFailure) AutoPrepState.FAILED else AutoPrepState.READY
+            if (!hasCloudKey) {
+                _autoPrepState.value = if (anyFailure) AutoPrepState.FAILED else AutoPrepState.READY
+            }
         }
     }
 

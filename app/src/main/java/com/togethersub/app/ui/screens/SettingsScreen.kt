@@ -261,6 +261,27 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.showSourceInOverlayTitle, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            s.showSourceInOverlaySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.showSourceTextInOverlay,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(showSourceTextInOverlay = checked) }
+                        }
+                    )
+                }
             }
         }
 

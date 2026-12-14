@@ -189,6 +189,7 @@ data class AppSettings(
     val portraitSubtitlePos: SubtitlePosition = SubtitlePosition.DEFAULT_PORTRAIT,
     val landscapeSubtitlePos: SubtitlePosition = SubtitlePosition.DEFAULT_LANDSCAPE,
     val anchorSubtitleAbove: Boolean = true,
+    val showSourceTextInOverlay: Boolean = false,
     val overlayLocked: Boolean = false,
     val borderHidden: Boolean = false,
     val updateRepo: String = DEFAULT_UPDATE_REPO,

@@ -42,6 +42,13 @@ class OverlayController(
     private var currentSettings: AppSettings = AppSettings()
     private var isShowing = false
 
+    // Thread-safe snapshots updated exclusively on Main thread so OCR loop never calls View.getLocationOnScreen off-UI
+    @Volatile
+    private var cachedCaptureScreenRect: IntRect? = null
+
+    @Volatile
+    private var cachedSelfOverlayRects: List<IntRect> = emptyList()
+
     fun show(initialWidth: Int, initialHeight: Int, settings: AppSettings) {
         screenWidth = initialWidth
         screenHeight = initialHeight
@@ -78,6 +85,7 @@ class OverlayController(
             },
             onDragFinished = { l, t, r, b ->
                 val norm = NormalizedRect.fromPixelBounds(l, t, r, b, screenWidth, screenHeight)
+                refreshCachedWindowRects()
                 onCaptureRectCommitted(isLandscape, norm)
             }
         ).apply {
@@ -86,6 +94,9 @@ class OverlayController(
             hintLabel = initialStrings.overlayBoxHint
             isLocked = settings.overlayLocked
             isBorderHidden = settings.borderHidden
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                refreshCachedWindowRects()
+            }
         }
 
         val approxW = (screenWidth * 0.85f).roundToInt()
@@ -134,10 +145,12 @@ class OverlayController(
             syncCoordinates(sX, sY)
             applyStyle(settings)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                refreshCachedWindowRects()
                 if (currentSettings.anchorSubtitleAbove && width > 0 && height > 0) {
                     post {
                         if (isShowing && currentSettings.anchorSubtitleAbove && width > 0 && height > 0) {
                             repositionSubtitleAboveCapture(currentCaptureRectForAnchor(currentSettings))
+                            refreshCachedWindowRects()
                         }
                     }
                 }
@@ -182,6 +195,7 @@ class OverlayController(
         windowManager.addView(sView, sParams)
         windowManager.addView(dView, dParams)
         isShowing = true
+        cView.post { refreshCachedWindowRects() }
     }
 
     fun onScreenSizeChanged(width: Int, height: Int, settings: AppSettings) {
@@ -247,26 +261,21 @@ class OverlayController(
         }
 
         dockView?.updateStates(isPaused, settings.overlayLocked, settings.borderHidden, strings)
+        captureView?.post { refreshCachedWindowRects() }
     }
 
-    fun updateSubtitle(text: String, isPaused: Boolean) {
-        subtitleView?.updateSubtitle(text, isPaused)
+    fun updateSubtitle(text: String, isPaused: Boolean, sourceText: String = "") {
+        subtitleView?.updateSubtitle(text, isPaused, sourceText)
+        subtitleView?.post { refreshCachedWindowRects() }
     }
 
     fun getActiveCapturePixelRect(settings: AppSettings): IntRect {
-        val raw = run {
-            val cv = captureView
-            if (cv != null && cv.isAttachedToWindow && cv.width > 0 && cv.height > 0) {
-                val loc = IntArray(2)
-                cv.getLocationOnScreen(loc)
-                IntRect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height)
+        val raw = cachedCaptureScreenRect ?: run {
+            val cp = captureParams
+            if (cp != null && cp.width > 0 && cp.height > 0) {
+                IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
             } else {
-                val cp = captureParams
-                if (cp != null && cp.width > 0 && cp.height > 0) {
-                    IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
-                } else {
-                    activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
-                }
+                activeNormalizedCaptureRect(settings).toPixelBounds(screenWidth, screenHeight)
             }
         }
         return if (settings.borderHidden) {
@@ -278,8 +287,22 @@ class OverlayController(
     }
 
     fun getSelfOverlayRects(): List<IntRect> {
-        val list = mutableListOf<IntRect>()
+        return cachedSelfOverlayRects
+    }
+
+    private fun refreshCachedWindowRects() {
         val loc = IntArray(2)
+        val cv = captureView
+        cachedCaptureScreenRect = if (cv != null && cv.isAttachedToWindow && cv.width > 0 && cv.height > 0) {
+            cv.getLocationOnScreen(loc)
+            IntRect(loc[0], loc[1], loc[0] + cv.width, loc[1] + cv.height)
+        } else {
+            captureParams?.takeIf { it.width > 0 && it.height > 0 }?.let { cp ->
+                IntRect(cp.x, cp.y, cp.x + cp.width, cp.y + cp.height)
+            }
+        }
+
+        val list = mutableListOf<IntRect>()
         subtitleView?.let { v ->
             if (v.isAttachedToWindow && v.visibility == View.VISIBLE && v.width > 0 && v.height > 0) {
                 v.getLocationOnScreen(loc)
@@ -292,23 +315,21 @@ class OverlayController(
                 list.add(IntRect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height))
             }
         }
-        captureView?.let { cv ->
-            if (cv.isAttachedToWindow && !currentSettings.borderHidden && !currentSettings.overlayLocked &&
-                cv.width > 0 && cv.height > 0
-            ) {
-                cv.getLocationOnScreen(loc)
-                val knobSize = (20f * context.resources.displayMetrics.density).roundToInt()
-                list.add(
-                    IntRect(
-                        (loc[0] + cv.width - knobSize).coerceAtLeast(loc[0]),
-                        (loc[1] + cv.height - knobSize).coerceAtLeast(loc[1]),
-                        loc[0] + cv.width,
-                        loc[1] + cv.height
-                    )
+        if (cv != null && cv.isAttachedToWindow && !currentSettings.borderHidden && !currentSettings.overlayLocked &&
+            cv.width > 0 && cv.height > 0
+        ) {
+            cv.getLocationOnScreen(loc)
+            val knobSize = (20f * context.resources.displayMetrics.density).roundToInt()
+            list.add(
+                IntRect(
+                    (loc[0] + cv.width - knobSize).coerceAtLeast(loc[0]),
+                    (loc[1] + cv.height - knobSize).coerceAtLeast(loc[1]),
+                    loc[0] + cv.width,
+                    loc[1] + cv.height
                 )
-            }
+            )
         }
-        return list
+        cachedSelfOverlayRects = list
     }
 
     fun hide() {
@@ -319,6 +340,8 @@ class OverlayController(
         captureView = null
         subtitleView = null
         dockView = null
+        cachedCaptureScreenRect = null
+        cachedSelfOverlayRects = emptyList()
         isShowing = false
     }
 

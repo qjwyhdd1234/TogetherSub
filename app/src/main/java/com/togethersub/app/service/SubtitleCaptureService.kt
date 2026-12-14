@@ -47,6 +47,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 class SubtitleCaptureService : Service() {
 
@@ -66,13 +67,16 @@ class SubtitleCaptureService : Service() {
     private var currentSettings = AppSettings()
     private var isPaused = false
     private var captureJob: Job? = null
+    private var translateJob: Job? = null
     private var settingsJob: Job? = null
+    private val translationSeq = AtomicLong(0L)
 
     private var screenWidth = 1080
     private var screenHeight = 1920
     private var screenDensityDpi = 420
 
     private var lastFrameSignature: FloatArray? = null
+    @Volatile
     private var activeSourceText: String = ""
     private var pendingCandidateText: String = ""
     private var pendingCandidateLang: AppLanguage? = null
@@ -83,6 +87,11 @@ class SubtitleCaptureService : Service() {
     private var emptyFramesCount = 0
     private var blackFramesCount = 0
     private var lastOcrAttemptAtMs = 0L
+    private var lastPreviewUpdateAtMs = 0L
+    @Volatile
+    private var lastFailedSourceText: String = ""
+    @Volatile
+    private var lastFailedAtMs: Long = 0L
     private var lastPairKey: String = ""
 
     override fun onCreate() {
@@ -184,6 +193,9 @@ class SubtitleCaptureService : Service() {
     }
 
     private fun resetRecognitionState(clearContext: Boolean) {
+        translationSeq.incrementAndGet()
+        translateJob?.cancel()
+        translateJob = null
         lastFrameSignature = null
         activeSourceText = ""
         pendingCandidateText = ""
@@ -192,6 +204,8 @@ class SubtitleCaptureService : Service() {
         emptyFramesCount = 0
         blackFramesCount = 0
         lastOcrAttemptAtMs = 0L
+        lastFailedSourceText = ""
+        lastFailedAtMs = 0L
         if (clearContext) {
             container.translationCoordinator.clearSessionContext()
         }
@@ -346,6 +360,11 @@ class SubtitleCaptureService : Service() {
             blackFramesCount = 0
 
             val nowMs = System.currentTimeMillis()
+            if (nowMs - lastPreviewUpdateAtMs >= 700L) {
+                lastPreviewUpdateAtMs = nowMs
+                container.updateCropPreview(croppedBitmap)
+            }
+
             val changed = ImagePreprocessor.hasSignificantFrameChange(
                 lastFrameSignature,
                 signature,
@@ -378,6 +397,8 @@ class SubtitleCaptureService : Service() {
                 }
                 withContext(Dispatchers.Main) {
                     if (emptyFramesCount >= 3 && activeSourceText.isNotEmpty()) {
+                        translationSeq.incrementAndGet()
+                        translateJob?.cancel()
                         activeSourceText = ""
                         overlayController.updateSubtitle("", isPaused)
                         container.updateSubtitleState {
@@ -399,6 +420,9 @@ class SubtitleCaptureService : Service() {
 
             emptyFramesCount = 0
 
+            val immediateConfirm = ocrOutput.alreadyTranslated ||
+                OcrTextPostProcessor.isHighConfidenceImmediateChinese(ocrOutput.text)
+
             if (!ocrOutput.alreadyTranslated) {
                 val expandingActive = activeSourceText.isNotEmpty() &&
                     OcrTextPostProcessor.isSubstantiallyCompleteExpansion(ocrOutput.text, activeSourceText)
@@ -417,23 +441,25 @@ class SubtitleCaptureService : Service() {
                     return
                 }
 
-                // Require two consistent readings (~180ms apart) before switching subtitle text
-                val isPendingMatch = pendingCandidateText.isNotEmpty() &&
-                    (nowMs - pendingCandidateSeenAtMs <= 1200L) &&
-                    OcrTextPostProcessor.isPendingConfirmationMatch(ocrOutput.text, pendingCandidateText)
+                if (!immediateConfirm) {
+                    // Require two consistent readings (~180ms apart) for short/uncertain candidates
+                    val isPendingMatch = pendingCandidateText.isNotEmpty() &&
+                        (nowMs - pendingCandidateSeenAtMs <= 1200L) &&
+                        OcrTextPostProcessor.isPendingConfirmationMatch(ocrOutput.text, pendingCandidateText)
 
-                if (!isPendingMatch) {
-                    pendingCandidateText = ocrOutput.text
-                    pendingCandidateLang = ocrOutput.detectedLanguage
-                    pendingCandidateEngine = ocrOutput.engineTag
-                    pendingCandidateScore = ocrOutput.qualityScore
-                    pendingCandidateSeenAtMs = nowMs
-                    fastConfirmNeeded = true
-                    return
+                    if (!isPendingMatch) {
+                        pendingCandidateText = ocrOutput.text
+                        pendingCandidateLang = ocrOutput.detectedLanguage
+                        pendingCandidateEngine = ocrOutput.engineTag
+                        pendingCandidateScore = ocrOutput.qualityScore
+                        pendingCandidateSeenAtMs = nowMs
+                        fastConfirmNeeded = true
+                        return
+                    }
                 }
             }
 
-            val confirmedOcr = if (!ocrOutput.alreadyTranslated &&
+            val confirmedOcr = if (!immediateConfirm &&
                 pendingCandidateText.isNotEmpty() &&
                 pendingCandidateScore > ocrOutput.qualityScore
             ) {
@@ -451,59 +477,79 @@ class SubtitleCaptureService : Service() {
             pendingCandidateText = ""
             pendingCandidateScore = -1.0
             fastConfirmNeeded = false
-            activeSourceText = confirmedOcr.text
 
-            val translationResult = container.translationCoordinator.translateOcrOutput(confirmedOcr, settings)
-            if (translationResult.isFailure) {
-                val msg = translationResult.exceptionOrNull()?.message ?: "翻译失败"
-                withContext(Dispatchers.Main) {
-                    container.updateSubtitleState {
-                        it.copy(
-                            recognizedSourceText = confirmedOcr.text,
-                            captureDebugInfo = cropInfo,
-                            errorMessage = msg,
-                            recentLogs = it.appendLog("${nowStamp()} 错误: $msg")
-                        )
-                    }
-                }
+            // Avoid spamming retries on the exact same failing subtitle every 400ms
+            if (confirmedOcr.text == lastFailedSourceText && (nowMs - lastFailedAtMs) < 2000L) {
                 return
             }
 
-            val translated = translationResult.getOrNull()
-            val latencyMs = System.currentTimeMillis() - t0
-            withContext(Dispatchers.Main) {
-                if (translated == null) {
-                    overlayController.updateSubtitle("", isPaused)
-                    container.updateSubtitleState {
-                        it.copy(
-                            recognizedSourceText = confirmedOcr.text,
-                            translatedText = "",
-                            detectedSourceLanguage = confirmedOcr.detectedLanguage,
-                            captureDebugInfo = cropInfo,
-                            lastEngineLabel = "${confirmedOcr.engineTag} · 同语隐藏",
-                            lastLatencyMs = latencyMs,
-                            errorMessage = null
-                        )
+            // Launch non-blocking latest-wins translation so slow cross-border network calls NEVER freeze OCR
+            activeSourceText = confirmedOcr.text
+            val reqSeq = translationSeq.incrementAndGet()
+            translateJob?.cancel()
+            translateJob = serviceScope.launch(Dispatchers.IO) {
+                val translationResult = container.translationCoordinator.translateOcrOutput(confirmedOcr, settings)
+                if (!isActive || translationSeq.get() != reqSeq) {
+                    return@launch
+                }
+
+                if (translationResult.isFailure) {
+                    val msg = translationResult.exceptionOrNull()?.message ?: "翻译失败"
+                    if (translationSeq.get() == reqSeq) {
+                        activeSourceText = ""
+                        lastFailedSourceText = confirmedOcr.text
+                        lastFailedAtMs = System.currentTimeMillis()
                     }
-                } else {
-                    overlayController.updateSubtitle(translated.translatedText, isPaused)
-                    container.updateSubtitleState {
-                        it.copy(
-                            recognizedSourceText = confirmedOcr.text,
-                            translatedText = translated.translatedText,
-                            detectedSourceLanguage = translated.resolvedSourceLanguage,
-                            captureDebugInfo = cropInfo,
-                            lastEngineLabel = translated.engineLabel,
-                            lastLatencyMs = latencyMs,
-                            errorMessage = null,
-                            recentLogs = if (translated.fromCache) {
-                                it.recentLogs
-                            } else {
-                                it.appendLog(
-                                    "${nowStamp()} [${translated.resolvedSourceLanguage?.shortLabel ?: "?"}→${settings.targetLanguage.shortLabel}] ${translated.translatedText.take(28)}"
-                                )
-                            }
-                        )
+                    withContext(Dispatchers.Main) {
+                        container.updateSubtitleState {
+                            it.copy(
+                                recognizedSourceText = confirmedOcr.text,
+                                captureDebugInfo = cropInfo,
+                                errorMessage = msg,
+                                recentLogs = it.appendLog("${nowStamp()} 错误: $msg")
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
+                val translated = translationResult.getOrNull()
+                val latencyMs = System.currentTimeMillis() - t0
+                withContext(Dispatchers.Main) {
+                    if (translationSeq.get() != reqSeq) return@withContext
+                    if (translated == null) {
+                        overlayController.updateSubtitle("", isPaused)
+                        container.updateSubtitleState {
+                            it.copy(
+                                recognizedSourceText = confirmedOcr.text,
+                                translatedText = "",
+                                detectedSourceLanguage = confirmedOcr.detectedLanguage,
+                                captureDebugInfo = cropInfo,
+                                lastEngineLabel = "${confirmedOcr.engineTag} · 同语隐藏",
+                                lastLatencyMs = latencyMs,
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        overlayController.updateSubtitle(translated.translatedText, isPaused, confirmedOcr.text)
+                        container.updateSubtitleState {
+                            it.copy(
+                                recognizedSourceText = confirmedOcr.text,
+                                translatedText = translated.translatedText,
+                                detectedSourceLanguage = translated.resolvedSourceLanguage,
+                                captureDebugInfo = cropInfo,
+                                lastEngineLabel = translated.engineLabel,
+                                lastLatencyMs = latencyMs,
+                                errorMessage = null,
+                                recentLogs = if (translated.fromCache) {
+                                    it.recentLogs
+                                } else {
+                                    it.appendLog(
+                                        "${nowStamp()} [${translated.resolvedSourceLanguage?.shortLabel ?: "?"}→${settings.targetLanguage.shortLabel}] ${translated.translatedText.take(28)}"
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -647,6 +693,7 @@ class SubtitleCaptureService : Service() {
         captureJob?.cancel()
         settingsJob?.cancel()
         resetRecognitionState(clearContext = true)
+        container.updateCropPreview(null)
         overlayController.hide()
         virtualDisplay?.release()
         virtualDisplay = null

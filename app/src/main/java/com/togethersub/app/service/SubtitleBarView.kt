@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.ui.i18n.AppI18n
@@ -43,12 +44,23 @@ class SubtitleBarView(
     private var didDragMove = false
 
     var isLocked: Boolean = false
+    private var showSourceText: Boolean = false
     private var uiStrings: UiStrings = AppI18n.ZH
 
     private val bgDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = 12f * density
         setColor(Color.argb(190, 12, 14, 24))
+    }
+
+    private val sourceTextView = TextView(context).apply {
+        setTextColor(Color.argb(215, 190, 210, 235))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        gravity = Gravity.CENTER
+        ellipsize = TextUtils.TruncateAt.END
+        maxLines = 1
+        setPadding(0, 0, 0, (2f * density).roundToInt())
+        visibility = GONE
     }
 
     private val subtitleTextView = TextView(context).apply {
@@ -59,6 +71,11 @@ class SubtitleBarView(
         ellipsize = TextUtils.TruncateAt.END
         maxLines = 3
         setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+    }
+
+    private val contentContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
         setPadding(
             (16f * density).roundToInt(),
             (8f * density).roundToInt(),
@@ -66,19 +83,24 @@ class SubtitleBarView(
             (8f * density).roundToInt()
         )
         background = bgDrawable
+        addView(sourceTextView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(subtitleTextView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
 
     init {
         val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-        addView(subtitleTextView, lp)
+        addView(contentContainer, lp)
         subtitleTextView.text = "译文将显示在这里（可拖动位置）"
     }
 
     fun updateScreenSize(width: Int, height: Int) {
         screenWidth = width
         screenHeight = height
-        subtitleTextView.minWidth = (180f * density).roundToInt().coerceAtMost((width * 0.7f).roundToInt())
-        subtitleTextView.maxWidth = (width * 0.90f).roundToInt()
+        val minW = (180f * density).roundToInt().coerceAtMost((width * 0.7f).roundToInt())
+        val maxW = (width * 0.90f).roundToInt()
+        subtitleTextView.minWidth = minW
+        subtitleTextView.maxWidth = maxW
+        sourceTextView.maxWidth = maxW
     }
 
     fun syncCoordinates(x: Int, y: Int) {
@@ -88,6 +110,7 @@ class SubtitleBarView(
 
     fun applyStyle(settings: AppSettings) {
         isLocked = settings.overlayLocked
+        showSourceText = settings.showSourceTextInOverlay
         uiStrings = AppI18n.forSetting(settings.uiLanguage)
         subtitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.subtitleFontSizeSp)
         subtitleTextView.maxLines = settings.subtitleMaxLines
@@ -97,23 +120,37 @@ class SubtitleBarView(
             if (settings.overlayLocked) 0 else (1f * density).roundToInt(),
             Color.argb(if (settings.overlayLocked) 0 else 80, 255, 255, 255)
         )
+        if (!showSourceText) {
+            sourceTextView.visibility = GONE
+        } else if (!currentRenderedSource.isNullOrBlank() && !currentRenderedText.isNullOrBlank()) {
+            sourceTextView.text = currentRenderedSource
+            sourceTextView.visibility = VISIBLE
+        }
     }
 
     private var currentRenderedText: String? = null
+    private var currentRenderedSource: String? = null
     private var currentRenderedPaused: Boolean? = null
 
-    fun updateSubtitle(text: String, isPaused: Boolean) {
-        if (currentRenderedText == text && currentRenderedPaused == isPaused) {
+    fun updateSubtitle(text: String, isPaused: Boolean, sourceText: String = "") {
+        val cleanSource = sourceText.replace("\n", " ").trim()
+        if (currentRenderedText == text &&
+            currentRenderedPaused == isPaused &&
+            currentRenderedSource == cleanSource
+        ) {
             return
         }
         currentRenderedText = text
+        currentRenderedSource = cleanSource
         currentRenderedPaused = isPaused
         when {
             isPaused -> {
+                sourceTextView.visibility = GONE
                 subtitleTextView.text = uiStrings.overlaySubPaused
                 visibility = VISIBLE
             }
             text.isBlank() -> {
+                sourceTextView.visibility = GONE
                 if (isLocked) {
                     visibility = GONE
                 } else {
@@ -122,6 +159,12 @@ class SubtitleBarView(
                 }
             }
             else -> {
+                if (showSourceText && cleanSource.isNotBlank()) {
+                    sourceTextView.text = cleanSource
+                    sourceTextView.visibility = VISIBLE
+                } else {
+                    sourceTextView.visibility = GONE
+                }
                 subtitleTextView.text = text
                 visibility = VISIBLE
             }

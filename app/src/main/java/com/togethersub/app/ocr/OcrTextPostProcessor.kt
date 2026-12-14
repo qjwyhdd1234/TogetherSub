@@ -30,6 +30,12 @@ object OcrTextPostProcessor {
     private val purePunctOrSymbolRegex = Regex("""^[\p{P}\p{S}\s]+$""")
     private val timestampOnlyRegex = Regex("""^\d{1,2}:\d{2}(:\d{2})?$""")
     private val nonCoreTextRegex = Regex("""[\p{P}\p{S}\s]+""")
+    // Common single-glyph geometric shapes hallucinated by Chinese OCR from furniture/walls/clothing
+    private val singleCharCjkArtifacts = setOf(
+        '一', '二', '三', '十', '口', '丨', '人', '入', '八', '大', '小',
+        '工', '土', '干', '厂', '丁', '卜', '日', '目', '田', '回', '门',
+        '山', '川', '力', '刀', '又', '了', '的', '个', '上', '下'
+    )
 
     fun cleanSubtitleText(raw: String, maxLines: Int = 3): String {
         val cleanedLines = raw
@@ -62,6 +68,10 @@ object OcrTextPostProcessor {
             // Single stray Latin or Cyrillic glyph from video artifacts ("I", "l", "П")
             return false
         }
+        val core = normalizeCoreForComparison(line)
+        if (core.length == 1 && core[0] in singleCharCjkArtifacts) {
+            return false
+        }
         if (stats.cjkCount == 0 && stats.digitCount > alpha && alpha <= 3) {
             // Watermarks/timers like "1080p", "24s"
             return false
@@ -70,6 +80,14 @@ object OcrTextPostProcessor {
             return false
         }
         return stats.junkCount <= alpha
+    }
+
+    /**
+     * True for clean 3+ char Chinese subtitles that can bypass 2-frame delay for snappy sitcom banter.
+     */
+    fun isHighConfidenceImmediateChinese(text: String): Boolean {
+        val stats = ScriptDetector.analyze(text)
+        return stats.cjkCount >= 3 && stats.junkCount == 0 && stats.latinCount == 0 && stats.cyrillicCount == 0
     }
 
     /**

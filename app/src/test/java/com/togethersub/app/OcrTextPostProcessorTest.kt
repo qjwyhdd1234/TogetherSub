@@ -100,4 +100,21 @@ class OcrTextPostProcessorTest {
         assertEquals(AppLanguage.ZH, best?.detectedLanguage)
         assertEquals("走吧", best?.text)
     }
+
+    @Test
+    fun dropsSingleCharGeometricCjkBackgroundArtifactsButKeepsRealExclamations() {
+        assertEquals("", OcrTextPostProcessor.cleanSubtitleText("口"))
+        assertEquals("", OcrTextPostProcessor.cleanSubtitleText("一"))
+        assertEquals("", OcrTextPostProcessor.cleanSubtitleText("十"))
+        assertEquals("", OcrTextPostProcessor.cleanSubtitleText("大"))
+        assertEquals("好", OcrTextPostProcessor.cleanSubtitleText("好"))
+        assertEquals("走", OcrTextPostProcessor.cleanSubtitleText("走"))
+    }
+
+    @Test
+    fun recognizesCleanMultiCharChineseForImmediateDisplay() {
+        assertTrue(OcrTextPostProcessor.isHighConfidenceImmediateChinese("曾小贤你又闯祸了"))
+        assertFalse(OcrTextPostProcessor.isHighConfidenceImmediateChinese("走吧"))
+        assertFalse(OcrTextPostProcessor.isHighConfidenceImmediateChinese("VIP 走吧"))
+    }
 }

@@ -155,8 +155,9 @@ class OcrCoordinator(
     }
 
     /**
-     * Runs ML Kit on the cleanly upscaled strip, and falls back/compares with a bright-glyph
-     * isolated strip when busy video backgrounds degrade or hide Chinese strokes.
+     * Runs ML Kit on the cleanly upscaled RGB strip first (best for natural bright indoor scenes
+     * like sitcoms with outlined subtitles), and ONLY runs bright-glyph isolation Pass 2 as a
+     * rescue fallback when Pass 1 missed the subtitle or returned noisy/non-CJK artifacts.
      */
     private suspend fun recognizeChineseWithDualPass(
         bitmap: Bitmap,
@@ -168,13 +169,13 @@ class OcrCoordinator(
         val clean1 = raw1?.let { OcrTextPostProcessor.cleanSubtitleText(it) }.orEmpty()
         val stats1 = ScriptDetector.analyze(clean1)
 
-        val shouldRunIsolatedPass = settings.enhanceSubtitleContrast && (
+        val shouldRunRescuePass = settings.enhanceSubtitleContrast && (
             clean1.isEmpty() ||
                 stats1.junkCount > 0 ||
-                (preference == AppLanguage.ZH && (stats1.cjkCount < 8 || stats1.latinCount > 0))
+                (preference == AppLanguage.ZH && stats1.cjkCount == 0)
             )
 
-        if (!shouldRunIsolatedPass) {
+        if (!shouldRunRescuePass) {
             return pass1Result to raw1
         }
 
@@ -189,8 +190,8 @@ class OcrCoordinator(
         }
 
         val score1 = ScriptDetector.scoreOcrQuality(clean1, preference)
-        val score2 = ScriptDetector.scoreOcrQuality(clean2, preference) + 0.5
-        return if (score2 >= score1) {
+        val score2 = ScriptDetector.scoreOcrQuality(clean2, preference)
+        return if (score2 > score1 + 1.5) {
             pass2Result to raw2
         } else {
             pass1Result to raw1
