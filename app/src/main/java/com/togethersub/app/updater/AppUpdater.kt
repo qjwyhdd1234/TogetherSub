@@ -120,26 +120,6 @@ class AppUpdater(
         currentVersionCode: Int,
         currentVersionName: String
     ): UpdateCheckResult {
-        // Strategy 1: Direct raw version.json on main branch (immune to api.gitcode.com anonymous 429 limits)
-        if (directApiUrl == null) {
-            for (branch in listOf("main", "master")) {
-                val rawManifestUrl = "https://gitcode.com/$slug/raw/$branch/version.json"
-                fetchManifestJson(rawManifestUrl)?.let { m ->
-                    if (m.apkUrl.isNotBlank()) {
-                        return evaluateCandidate(
-                            remoteName = m.versionName,
-                            remoteCode = m.versionCode,
-                            apkUrl = m.apkUrl,
-                            changelog = m.changelog,
-                            currentVersionCode = currentVersionCode,
-                            currentVersionName = currentVersionName
-                        )
-                    }
-                }
-            }
-        }
-
-        // Strategy 2: GitCode OpenAPI v5 releases/latest fallback
         val apiUrl = directApiUrl ?: "https://api.gitcode.com/api/v5/repos/$slug/releases/latest"
         val (status, apiRelease) = fetchReleaseApiJson(apiUrl, "application/json")
         if (status == 404) {

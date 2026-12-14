@@ -1,6 +1,0 @@
-{
-    "versionCode":  8,
-    "versionName":  "1.0.7",
-    "apkUrl":  "https://gitcode.com/qjwyhdd/TogetherSub/releases/download/v1.0.7/TogetherSub-v1.0.7-release.apk",
-    "changelog":  "v1.0.7 重磅升级：1) 内置离线 PaddleOCR PP-OCRv5（中/英/俄高精度字幕识别，默认开启并保留 ML Kit 备用）；2) 新增相邻双帧「动静分离」抗背景人物走动/闪光干扰；3) 新增流式出字（SSE Streaming）+ 海外/俄罗斯 VPN 低延迟 API 快捷预设（Gemini Flash-Lite / OpenRouter / OpenAI / DeepSeek）；4) 新增整屏自动识剧 + 角色人名/专词表锁定；5) 新增侧边半透明迷你字幕回看框，锁定后自动隐藏蓝框并触控穿透。"
-}
