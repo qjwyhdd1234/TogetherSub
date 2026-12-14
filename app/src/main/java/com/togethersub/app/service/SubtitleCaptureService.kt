@@ -683,11 +683,12 @@ class SubtitleCaptureService : Service() {
         pendingFullScreenScanManual = manual
         pendingFullScreenScan = true
         if (manual) {
+            val s = AppI18n.forSetting(currentSettings.uiLanguage)
             container.updateSubtitleState {
                 it.copy(
                     isIdentifyingShow = true,
-                    showIdentifyStatus = "正在扫描全屏画面识别剧集…",
-                    recentLogs = it.appendLog("${nowStamp()} 触发全屏识剧扫描")
+                    showIdentifyStatus = s.showStatusScanning,
+                    recentLogs = it.appendLog("${nowStamp()} ${s.showStatusScanning}")
                 )
             }
         }
@@ -754,13 +755,14 @@ class SubtitleCaptureService : Service() {
 
     private fun launchShowIdentification(fullScreenBitmap: Bitmap?, manualTrigger: Boolean) {
         val settings = currentSettings
+        val s = AppI18n.forSetting(settings.uiLanguage)
         if (settings.apiKey.isBlank()) {
             fullScreenBitmap?.recycle()
             if (manualTrigger) {
                 container.updateSubtitleState {
                     it.copy(
                         isIdentifyingShow = false,
-                        showIdentifyStatus = "需要云端 AI API Key 才能自动识剧"
+                        showIdentifyStatus = s.showStatusNeedKey
                     )
                 }
             }
@@ -773,7 +775,7 @@ class SubtitleCaptureService : Service() {
                 if (manualTrigger) {
                     withContext(Dispatchers.Main) {
                         container.updateSubtitleState {
-                            it.copy(isIdentifyingShow = true, showIdentifyStatus = "正在分析屏幕画面与台词…")
+                            it.copy(isIdentifyingShow = true, showIdentifyStatus = s.showStatusScanning)
                         }
                     }
                 }
@@ -789,7 +791,7 @@ class SubtitleCaptureService : Service() {
                             container.updateSubtitleState {
                                 it.copy(
                                     isIdentifyingShow = false,
-                                    showIdentifyStatus = "未在屏幕中检测到剧名或台词，请切换到播放页后重试"
+                                    showIdentifyStatus = s.showStatusNotFound
                                 )
                             }
                         }
@@ -816,8 +818,8 @@ class SubtitleCaptureService : Service() {
                                 container.updateSubtitleState {
                                     it.copy(
                                         isIdentifyingShow = false,
-                                        showIdentifyStatus = "已识别剧集：《${profile.title}》",
-                                        recentLogs = it.appendLog("${nowStamp()} 自动识剧锁定：《${profile.title}》")
+                                        showIdentifyStatus = "${s.showStatusLockedPrefix}${profile.title}",
+                                        recentLogs = it.appendLog("${nowStamp()} ${s.showStatusLockedPrefix}${profile.title}")
                                     )
                                 }
                             }
@@ -826,7 +828,7 @@ class SubtitleCaptureService : Service() {
                                 container.updateSubtitleState {
                                     it.copy(
                                         isIdentifyingShow = false,
-                                        showIdentifyStatus = "暂未确定剧名（可切到含标题的竖屏页再点识剧，或在设置手动输入）"
+                                        showIdentifyStatus = s.showStatusNotFound
                                     )
                                 }
                             }
@@ -838,7 +840,7 @@ class SubtitleCaptureService : Service() {
                                 container.updateSubtitleState {
                                     it.copy(
                                         isIdentifyingShow = false,
-                                        showIdentifyStatus = "识剧失败：${err.message}"
+                                        showIdentifyStatus = "${s.showStatusFailedPrefix}${err.message}"
                                     )
                                 }
                             }

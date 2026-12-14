@@ -583,7 +583,7 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text("Gemini 2.5 Flash-Lite (海外极速)") }
+                        label = { Text("Gemini 2.5 Flash-Lite") }
                     )
                     AssistChip(
                         onClick = {
@@ -594,7 +594,7 @@ fun SettingsScreen(
                                 )
                             }
                         },
-                        label = { Text("OpenRouter (海外直连)") }
+                        label = { Text("OpenRouter") }
                     )
                     AssistChip(
                         onClick = {
@@ -686,23 +686,32 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = {
-                            onTestPipeline("Я так рад, что мы смотрим это вместе.", AppLanguage.RU)
-                        },
-                        enabled = !isTesting,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(s.testRussianBtn)
+                    val primarySample = when (settings.targetLanguage) {
+                        AppLanguage.RU -> Triple("你好，很高兴和你一起看剧！", AppLanguage.ZH, s.testChineseBtn)
+                        AppLanguage.EN -> Triple("你好，很高兴和你一起看剧！", AppLanguage.ZH, s.testChineseBtn)
+                        else -> Triple("Я так рад, что мы смотрим это вместе.", AppLanguage.RU, s.testRussianBtn)
+                    }
+                    val secondarySample = when (settings.targetLanguage) {
+                        AppLanguage.EN -> Triple("Я так рад, что мы смотрим это вместе.", AppLanguage.RU, s.testRussianBtn)
+                        else -> Triple("Don't worry, we'll figure it out together.", AppLanguage.EN, s.testEnglishBtn)
                     }
                     FilledTonalButton(
                         onClick = {
-                            onTestPipeline("Don't worry, we'll figure it out together.", AppLanguage.EN)
+                            onTestPipeline(primarySample.first, primarySample.second)
                         },
                         enabled = !isTesting,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(s.testEnglishBtn)
+                        Text(primarySample.third)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onTestPipeline(secondarySample.first, secondarySample.second)
+                        },
+                        enabled = !isTesting,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(secondarySample.third)
                     }
                 }
 

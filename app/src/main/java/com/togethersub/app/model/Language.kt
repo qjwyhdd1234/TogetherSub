@@ -29,6 +29,17 @@ enum class AppLanguage(
             "ru" -> RU
             else -> EN
         }
+
+        /**
+         * Pre-configures Russian-locale phones directly to Chinese -> Russian (ZH -> RU)
+         * so PaddleOCR skips extra Cyrillic passes and translates Chinese dramas out of the box.
+         */
+        fun defaultSourceForSystemLocale(
+            languageCode: String = Locale.getDefault().language
+        ): AppLanguage = when (languageCode.lowercase()) {
+            "ru" -> ZH
+            else -> AUTO
+        }
     }
 }
 

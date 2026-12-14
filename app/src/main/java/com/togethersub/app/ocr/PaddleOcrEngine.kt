@@ -58,6 +58,22 @@ class PaddleOcrEngine(
     }
 
     /**
+     * Pre-extracts and initializes the required ONNX sessions in the background on app launch
+     * so the first captured subtitle frame runs immediately with zero cold-start stutter.
+     */
+    suspend fun warmUp(sourcePreference: AppLanguage) = withContext(Dispatchers.IO) {
+        if (!isBundledAvailable()) return@withContext
+        runCatching {
+            mutex.withLock {
+                ensureInitialized(
+                    needZh = sourcePreference != AppLanguage.RU,
+                    needEslav = sourcePreference == AppLanguage.RU
+                )
+            }
+        }
+    }
+
+    /**
      * Recognizes subtitle text from [bitmap] for the requested [sourcePreference].
      * In AUTO mode, detection runs ONCE and Cyrillic recognition only runs on the already-detected
      * boxes when Chinese/English output isn't unambiguously clean, keeping latency low.
@@ -140,8 +156,8 @@ class PaddleOcrEngine(
         model: PaddleScriptModel
     ): PaddleOcrOutput? {
         val tag = when (model) {
-            PaddleScriptModel.ZH_EN -> "PaddleOCR v5 (中/英)"
-            PaddleScriptModel.ESLAV_RU_EN -> "PaddleOCR v5 (俄/英)"
+            PaddleScriptModel.ZH_EN -> "PaddleOCR v5 (ZH/EN)"
+            PaddleScriptModel.ESLAV_RU_EN -> "PaddleOCR v5 (RU/EN)"
         }
 
         if (boxes.isNotEmpty()) {

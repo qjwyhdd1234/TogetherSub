@@ -19,10 +19,18 @@ class SettingsDefaultsTest {
     }
 
     @Test
+    fun russianPhonePreconfiguresChineseSourceToRussianTarget() {
+        assertEquals(AppLanguage.ZH, AppLanguage.defaultSourceForSystemLocale("ru"))
+        assertEquals(AppLanguage.RU, AppLanguage.defaultForSystemLocale("ru"))
+        assertEquals(AppLanguage.AUTO, AppLanguage.defaultSourceForSystemLocale("zh"))
+        assertEquals(AppLanguage.AUTO, AppLanguage.defaultSourceForSystemLocale("en"))
+    }
+
+    @Test
     fun preconfiguredDefaultsPointToSiliconFlowHunyuanAndGitCodeUpdater() {
         val defaults = AppSettings()
         assertEquals(EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE, defaults.engineMode)
-        assertEquals(AppLanguage.AUTO, defaults.sourceLanguage)
+        assertEquals(AppLanguage.defaultSourceForSystemLocale(), defaults.sourceLanguage)
         assertEquals(AppLanguage.defaultForSystemLocale(), defaults.targetLanguage)
         assertEquals("https://api.siliconflow.cn/v1", defaults.apiBaseUrl)
         assertEquals("tencent/Hunyuan-MT-7B", defaults.apiModel)

@@ -61,9 +61,29 @@ class SettingsRepository(private val context: Context) {
         val UPDATE_REPO = stringPreferencesKey("update_repo")
         val GITHUB_MIRROR_PREFIX = stringPreferencesKey("github_mirror_prefix")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val PRESET_PROFILE_VERSION = intPreferencesKey("preset_profile_version")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map(::readSettings)
+
+    /**
+     * One-time upgrade helper for Russian-locale phones upgrading from earlier versions where
+     * source_lang was saved as AUTO: promotes defaults cleanly to ZH -> RU + PaddleOCR v5
+     * without overriding future manual edits by the user.
+     */
+    suspend fun ensureLocalePresetApplied() {
+        context.dataStore.edit { prefs ->
+            val currentVer = prefs[Keys.PRESET_PROFILE_VERSION] ?: 0
+            if (currentVer >= CURRENT_PRESET_PROFILE_VERSION) return@edit
+
+            val resolved = readSettings(prefs)
+            prefs[Keys.SOURCE_LANG] = resolved.sourceLanguage.code
+            prefs[Keys.TARGET_LANG] = resolved.targetLanguage.code
+            prefs[Keys.OCR_BACKEND] = resolved.ocrBackend.name
+            prefs[Keys.ENGINE_MODE] = resolved.engineMode.name
+            prefs[Keys.PRESET_PROFILE_VERSION] = CURRENT_PRESET_PROFILE_VERSION
+        }
+    }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         context.dataStore.edit { prefs ->
@@ -104,12 +124,22 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.UPDATE_REPO] = updated.updateRepo
             prefs[Keys.GITHUB_MIRROR_PREFIX] = updated.githubMirrorPrefix
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
+            prefs[Keys.PRESET_PROFILE_VERSION] = CURRENT_PRESET_PROFILE_VERSION
         }
     }
 
     private fun readSettings(prefs: Preferences): AppSettings {
         val uiLang = UiLanguage.fromCode(prefs[Keys.UI_LANGUAGE])
-        val source = AppLanguage.fromCode(prefs[Keys.SOURCE_LANG])
+        val presetVer = prefs[Keys.PRESET_PROFILE_VERSION] ?: 0
+        val defaultSource = AppLanguage.defaultSourceForSystemLocale()
+        val rawSource = prefs[Keys.SOURCE_LANG]
+        val source = when {
+            rawSource == null -> defaultSource
+            presetVer < CURRENT_PRESET_PROFILE_VERSION &&
+                defaultSource == AppLanguage.ZH &&
+                rawSource.equals(AppLanguage.AUTO.code, ignoreCase = true) -> AppLanguage.ZH
+            else -> AppLanguage.fromCode(rawSource)
+        }
         val target = prefs[Keys.TARGET_LANG]?.let { raw ->
             AppLanguage.fromCode(raw).takeIf { it != AppLanguage.AUTO }
         } ?: AppLanguage.defaultForSystemLocale()
@@ -191,5 +221,9 @@ class SettingsRepository(private val context: Context) {
         val x = parts[0].toFloatOrNull() ?: return null
         val y = parts[1].toFloatOrNull() ?: return null
         return SubtitlePosition(x, y).clamped()
+    }
+
+    companion object {
+        private const val CURRENT_PRESET_PROFILE_VERSION = 2
     }
 }

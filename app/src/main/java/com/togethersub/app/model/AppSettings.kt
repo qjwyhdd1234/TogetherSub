@@ -187,7 +187,7 @@ data class SubtitlePosition(
 
 data class AppSettings(
     val uiLanguage: UiLanguage = UiLanguage.SYSTEM,
-    val sourceLanguage: AppLanguage = AppLanguage.AUTO,
+    val sourceLanguage: AppLanguage = AppLanguage.defaultSourceForSystemLocale(),
     val targetLanguage: AppLanguage = AppLanguage.defaultForSystemLocale(),
     val engineMode: EngineMode = EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE,
     val ocrBackend: OcrBackend = OcrBackend.PADDLE_OCR,

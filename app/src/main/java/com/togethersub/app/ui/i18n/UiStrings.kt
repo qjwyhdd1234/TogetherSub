@@ -179,7 +179,15 @@ data class UiStrings(
     val showGenerateGlossaryBtn: String,
     val showScanNowBtn: String,
     val showClearBtn: String,
-    val overseasPresetHint: String
+    val overseasPresetHint: String,
+    val statusReadyLabel: String,
+    val testChineseBtn: String,
+    val showStatusScanning: String,
+    val showStatusGeneratingPrefix: String,
+    val showStatusLockedPrefix: String,
+    val showStatusNotFound: String,
+    val showStatusNeedKey: String,
+    val showStatusFailedPrefix: String
 ) {
     fun languageName(lang: AppLanguage): String = when (lang) {
         AppLanguage.AUTO -> langAuto
@@ -433,7 +441,15 @@ object AppI18n {
         showGenerateGlossaryBtn = "生成专词表",
         showScanNowBtn = "扫描屏幕识剧",
         showClearBtn = "清空剧集",
-        overseasPresetHint = "海外 / 俄罗斯 VPN 观影推荐：Gemini Flash-Lite、OpenRouter 或 OpenAI（延迟更低）"
+        overseasPresetHint = "海外 / 俄罗斯 VPN 观影推荐：Gemini Flash-Lite、OpenRouter 或 OpenAI（延迟更低）",
+        statusReadyLabel = "就绪",
+        testChineseBtn = "测试中文翻译",
+        showStatusScanning = "正在扫描屏幕与台词识别剧集…",
+        showStatusGeneratingPrefix = "正在生成专词表：",
+        showStatusLockedPrefix = "已锁定剧集：",
+        showStatusNotFound = "暂未确定剧名（可切到含标题的竖屏页再点识剧，或在设置手动输入）",
+        showStatusNeedKey = "需要配置云端 AI API Key 才能自动识剧",
+        showStatusFailedPrefix = "识剧失败："
     )
 
     val EN = UiStrings(
@@ -592,7 +608,15 @@ object AppI18n {
         showGenerateGlossaryBtn = "Build Glossary",
         showScanNowBtn = "Scan Screen",
         showClearBtn = "Clear Show",
-        overseasPresetHint = "Recommended for Russia / EU VPN: Gemini Flash-Lite, OpenRouter, or OpenAI for lowest latency"
+        overseasPresetHint = "Recommended for Russia / EU VPN: Gemini Flash-Lite, OpenRouter, or OpenAI for lowest latency",
+        statusReadyLabel = "Ready",
+        testChineseBtn = "Test Chinese",
+        showStatusScanning = "Scanning screen & dialogue to identify show…",
+        showStatusGeneratingPrefix = "Building glossary for: ",
+        showStatusLockedPrefix = "Show locked: ",
+        showStatusNotFound = "Could not identify show yet (try portrait view with title visible or enter manually)",
+        showStatusNeedKey = "Cloud AI API Key is required for auto show identification",
+        showStatusFailedPrefix = "Show scan failed: "
     )
 
     val RU = UiStrings(
@@ -751,6 +775,14 @@ object AppI18n {
         showGenerateGlossaryBtn = "Создать словарь",
         showScanNowBtn = "Сканировать экран",
         showClearBtn = "Сбросить",
-        overseasPresetHint = "Для РФ / Европы через VPN лучше всего подходят Gemini Flash-Lite, OpenRouter или OpenAI"
+        overseasPresetHint = "Для РФ / Европы через VPN лучше всего подходят Gemini Flash-Lite, OpenRouter или OpenAI",
+        statusReadyLabel = "Готово",
+        testChineseBtn = "Тест ZH→RU",
+        showStatusScanning = "Сканируем экран и реплики для определения сериала…",
+        showStatusGeneratingPrefix = "Создаём словарь для: ",
+        showStatusLockedPrefix = "Сериал зафиксирован: ",
+        showStatusNotFound = "Не удалось определить название (попробуйте в вертикальном режиме или введите вручную)",
+        showStatusNeedKey = "Для автоопределения фильма нужен ключ облачного AI",
+        showStatusFailedPrefix = "Ошибка определения: "
     )
 }

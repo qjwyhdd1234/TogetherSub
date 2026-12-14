@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.SubtitleHistoryItem
+import com.togethersub.app.model.UiLanguage
 import com.togethersub.app.ui.i18n.AppI18n
 import com.togethersub.app.ui.i18n.UiStrings
 import kotlin.math.abs
@@ -46,7 +47,7 @@ class SubtitleHistoryView(
     private var isLocked = false
     private var isEnabledBySetting = true
     private var showSourceSnippet = false
-    private var uiStrings: UiStrings = AppI18n.ZH
+    private var uiStrings: UiStrings = AppI18n.forSetting(UiLanguage.SYSTEM)
     private var cachedItems: List<SubtitleHistoryItem> = emptyList()
 
     private val bgDrawable = GradientDrawable().apply {
@@ -57,7 +58,7 @@ class SubtitleHistoryView(
     }
 
     private val titleView = TextView(context).apply {
-        text = "回看"
+        text = uiStrings.historyBoxTitle
         setTextColor(Color.argb(185, 180, 215, 255))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         typeface = Typeface.DEFAULT_BOLD

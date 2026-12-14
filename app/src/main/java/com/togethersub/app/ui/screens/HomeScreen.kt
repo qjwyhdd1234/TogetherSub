@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
+import com.togethersub.app.model.OcrBackend
 import com.togethersub.app.model.OfflineModelItem
 import com.togethersub.app.model.SubtitleState
 import com.togethersub.app.model.UiLanguage
@@ -310,8 +311,11 @@ fun HomeScreen(
             }
         }
 
-        // Russian OCR readiness notice
-        if ((settings.sourceLanguage == AppLanguage.RU || settings.sourceLanguage == AppLanguage.AUTO) && !rusOcrReady) {
+        // Russian OCR readiness notice (only relevant when switched to legacy ML Kit/Tesseract backend)
+        if (settings.ocrBackend == OcrBackend.MLKIT_TESSERACT &&
+            (settings.sourceLanguage == AppLanguage.RU || settings.sourceLanguage == AppLanguage.AUTO) &&
+            !rusOcrReady
+        ) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2214)),
                 shape = RoundedCornerShape(16.dp)
@@ -575,7 +579,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "${subtitleState.lastEngineLabel} · ${subtitleState.lastLatencyMs}ms",
+                        text = "${subtitleState.lastEngineLabel.ifBlank { s.statusReadyLabel }} · ${subtitleState.lastLatencyMs}ms",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )

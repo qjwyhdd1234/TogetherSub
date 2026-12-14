@@ -111,10 +111,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun prepareOfflineEssentials() {
         viewModelScope.launch {
             _autoPrepState.value = AutoPrepState.PREPARING
+            container.settingsRepository.ensureLocalePresetApplied()
             val initialItems = container.offlineModelManager.getAllModelItems()
             _models.value = initialItems
 
             val currentSettings = container.settingsRepository.settingsFlow.first()
+            // Pre-warm bundled PaddleOCR v5 for the active source language (e.g. ZH on Russian phones)
+            launch {
+                container.paddleOcrEngine.warmUp(currentSettings.sourceLanguage)
+            }
             val hasCloudKey = currentSettings.apiKey.isNotBlank()
             if (hasCloudKey) {
                 // Cloud AI is immediately usable; still pre-fetch offline packs silently as instant fallback
@@ -226,8 +231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         viewModelScope.launch {
             val currentSettings = container.settingsRepository.settingsFlow.first()
+            val s = AppI18n.forSetting(currentSettings.uiLanguage)
             container.updateSubtitleState {
-                it.copy(isIdentifyingShow = true, showIdentifyStatus = "正在生成《$clean》专词表…")
+                it.copy(isIdentifyingShow = true, showIdentifyStatus = "${s.showStatusGeneratingPrefix}$clean…")
             }
             val result = container.showContextManager.generateProfileForTitle(
                 manualTitle = clean,
@@ -247,8 +253,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     container.updateSubtitleState {
                         it.copy(
                             isIdentifyingShow = false,
-                            showIdentifyStatus = "已锁定《$resolvedTitle》专词表",
-                            recentLogs = it.appendLog("已生成剧集词表：《$resolvedTitle》")
+                            showIdentifyStatus = "${s.showStatusLockedPrefix}$resolvedTitle",
+                            recentLogs = it.appendLog("${s.showStatusLockedPrefix}$resolvedTitle")
                         )
                     }
                 },
@@ -256,7 +262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     container.updateSubtitleState {
                         it.copy(
                             isIdentifyingShow = false,
-                            showIdentifyStatus = "生成失败：${err.message}"
+                            showIdentifyStatus = "${s.showStatusFailedPrefix}${err.message}"
                         )
                     }
                 }

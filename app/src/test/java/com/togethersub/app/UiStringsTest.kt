@@ -31,6 +31,10 @@ class UiStringsTest {
             assertTrue(strings.startOverlayButton.isNotBlank())
             assertTrue(strings.overlayBoxHint.isNotBlank())
             assertTrue(strings.dockStop.isNotBlank())
+            assertTrue(strings.statusReadyLabel.isNotBlank())
+            assertTrue(strings.testChineseBtn.isNotBlank())
+            assertTrue(strings.historyBoxTitle.isNotBlank())
+            assertTrue(strings.showStatusScanning.isNotBlank())
         }
     }
 }

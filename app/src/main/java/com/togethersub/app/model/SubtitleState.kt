@@ -7,7 +7,7 @@ data class SubtitleState(
     val translatedText: String = "",
     val detectedSourceLanguage: AppLanguage? = null,
     val captureDebugInfo: String = "",
-    val lastEngineLabel: String = "就绪",
+    val lastEngineLabel: String = "",
     val lastLatencyMs: Long = 0L,
     val errorMessage: String? = null,
     val recentLogs: List<String> = emptyList(),

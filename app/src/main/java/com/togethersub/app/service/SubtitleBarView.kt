@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.togethersub.app.model.AppSettings
+import com.togethersub.app.model.UiLanguage
 import com.togethersub.app.ui.i18n.AppI18n
 import com.togethersub.app.ui.i18n.UiStrings
 import kotlin.math.abs
@@ -45,7 +46,7 @@ class SubtitleBarView(
 
     var isLocked: Boolean = false
     private var showSourceText: Boolean = false
-    private var uiStrings: UiStrings = AppI18n.ZH
+    private var uiStrings: UiStrings = AppI18n.forSetting(UiLanguage.SYSTEM)
 
     private val bgDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
@@ -90,7 +91,7 @@ class SubtitleBarView(
     init {
         val lp = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         addView(contentContainer, lp)
-        subtitleTextView.text = "译文将显示在这里（可拖动位置）"
+        subtitleTextView.text = uiStrings.overlaySubPlaceholder
     }
 
     fun updateScreenSize(width: Int, height: Int) {
