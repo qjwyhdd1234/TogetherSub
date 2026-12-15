@@ -58,5 +58,11 @@ class SettingsDefaultsTest {
             ),
             list
         )
+
+        val geminiFallback = TranslationCoordinator.buildCandidateModels(
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            primaryModel = "gemini-2.5-flash-lite"
+        )
+        assertEquals(listOf("gemini-2.5-flash-lite", "gemini-3.5-flash-lite"), geminiFallback)
     }
 }

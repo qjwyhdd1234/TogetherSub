@@ -220,7 +220,7 @@ class OpenAiTranslationEngine(
 
     companion object {
         private const val STREAM_UI_THROTTLE_MS = 45L
-        private val THINK_TAG_REGEX = Regex("""<think>[\s\S]*?</think>""")
+        private val THINK_TAG_REGEX = Regex("""<(?:think|thought)>[\s\S]*?</(?:think|thought)>""")
 
         fun buildSystemPrompt(
             srcLabel: String,
@@ -252,7 +252,9 @@ class OpenAiTranslationEngine(
 
         fun stripInProgressThinkTags(raw: String): String {
             val withoutClosed = raw.replace(THINK_TAG_REGEX, "")
-            val openIdx = withoutClosed.indexOf("<think>")
+            val openThink = withoutClosed.indexOf("<think>")
+            val openThought = withoutClosed.indexOf("<thought>")
+            val openIdx = listOf(openThink, openThought).filter { it >= 0 }.minOrNull() ?: -1
             val safe = if (openIdx >= 0) withoutClosed.substring(0, openIdx) else withoutClosed
             return safe.lines().joinToString("\n") { it.trimEnd() }.trim()
         }

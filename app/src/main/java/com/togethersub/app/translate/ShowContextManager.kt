@@ -8,6 +8,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,9 +58,9 @@ private data class ShowChatResponse(
 private data class ShowProfileJson(
     val identified: Boolean = false,
     val title: String = "",
-    val style: String = "",
-    val glossary: String = "",
-    val ocrHints: String = ""
+    val style: JsonElement? = null,
+    val glossary: JsonElement? = null,
+    val ocrHints: JsonElement? = null
 )
 
 /**
@@ -206,15 +211,19 @@ class ShowContextManager(
                 return ShowProfileResult(identified = false, title = "", glossaryPrompt = "")
             }
 
+            val styleText = flattenJsonField(dto.style)
+            val glossaryText = flattenJsonField(dto.glossary)
+            val ocrHintsText = flattenJsonField(dto.ocrHints)
+
             val assembled = buildString {
-                if (dto.style.isNotBlank()) {
-                    append("Style: ").append(dto.style.trim()).append('\n')
+                if (styleText.isNotBlank()) {
+                    append("Style: ").append(styleText).append('\n')
                 }
-                if (dto.glossary.isNotBlank()) {
-                    append("Glossary: ").append(dto.glossary.trim()).append('\n')
+                if (glossaryText.isNotBlank()) {
+                    append("Glossary: ").append(glossaryText).append('\n')
                 }
-                if (dto.ocrHints.isNotBlank()) {
-                    append("OCR hints: ").append(dto.ocrHints.trim())
+                if (ocrHintsText.isNotBlank()) {
+                    append("OCR hints: ").append(ocrHintsText)
                 }
             }.trim()
 
@@ -223,6 +232,20 @@ class ShowContextManager(
                 title = title,
                 glossaryPrompt = assembled
             )
+        }
+
+        private fun flattenJsonField(element: JsonElement?): String {
+            return when (element) {
+                null -> ""
+                is JsonPrimitive -> element.contentOrNull?.trim().orEmpty()
+                is JsonObject -> element.entries.mapNotNull { (k, v) ->
+                    val valStr = flattenJsonField(v)
+                    if (valStr.isBlank()) null else "$k=$valStr"
+                }.joinToString("; ")
+                is JsonArray -> element.mapNotNull { item ->
+                    flattenJsonField(item).takeIf { it.isNotBlank() }
+                }.joinToString("; ")
+            }
         }
     }
 }

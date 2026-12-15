@@ -45,7 +45,9 @@ class V107FeaturesTest {
         assertEquals("{\"id\":1}", OpenAiTranslationEngine.extractSseDataPayload("data: {\"id\":1}"))
 
         assertEquals("", OpenAiTranslationEngine.stripInProgressThinkTags("<think>thinking about translation"))
+        assertEquals("", OpenAiTranslationEngine.stripInProgressThinkTags("<thought>analyzing line"))
         assertEquals("Привет!", OpenAiTranslationEngine.stripInProgressThinkTags("<think>reasoning</think>\nПривет!"))
+        assertEquals("Привет!", OpenAiTranslationEngine.stripInProgressThinkTags("<thought>reasoning</thought>\nПривет!"))
     }
 
     @Test
@@ -55,9 +57,9 @@ class V107FeaturesTest {
 
         val geminiModels = ShowContextManager.resolveChatModels(
             "https://generativelanguage.googleapis.com/v1beta/openai",
-            "gemini-2.5-flash-lite"
+            "gemini-3.5-flash-lite"
         )
-        assertEquals(listOf("gemini-2.5-flash-lite"), geminiModels)
+        assertEquals(listOf("gemini-3.5-flash-lite"), geminiModels)
 
         val raw = """
             ```json
@@ -69,6 +71,13 @@ class V107FeaturesTest {
         assertEquals("爱情公寓", parsed.title)
         assertTrue(parsed.glossaryPrompt.contains("Ху Ифэй"))
         assertTrue(parsed.glossaryPrompt.contains("曾小闲→曾小贤"))
+
+        // Gemini 3.5 sometimes emits JSON object/array for glossary & ocrHints
+        val objectRaw = """{"identified":true,"title":"爱情公寓","style":["sitcom"],"glossary":{"胡一菲":"Ху Ифэй","曾小贤":"Цзэн Сяосянь"},"ocrHints":["曾小闲→曾小贤"]}"""
+        val parsedObj = ShowContextManager.parseShowProfileResponse(objectRaw)
+        assertTrue(parsedObj.identified)
+        assertTrue(parsedObj.glossaryPrompt.contains("胡一菲=Ху Ифэй"))
+        assertTrue(parsedObj.glossaryPrompt.contains("曾小闲→曾小贤"))
 
         val unidentified = ShowContextManager.parseShowProfileResponse("""{"identified":false,"title":""}""")
         assertFalse(unidentified.identified)

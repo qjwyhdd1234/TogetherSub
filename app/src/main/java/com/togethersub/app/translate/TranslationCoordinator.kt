@@ -177,6 +177,12 @@ class TranslationCoordinator(
 
         fun buildCandidateModels(baseUrl: String, primaryModel: String): List<String> {
             val primary = primaryModel.trim().ifBlank { AppSettings.DEFAULT_API_MODEL }
+            if (baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true) &&
+                primary.equals("gemini-2.5-flash-lite", ignoreCase = true)
+            ) {
+                // Google deprecated 2.5-flash-lite on newer AI Studio keys; auto-fallback to 3.5-flash-lite
+                return listOf(primary, "gemini-3.5-flash-lite")
+            }
             if (!baseUrl.contains("siliconflow", ignoreCase = true)) {
                 return listOf(primary)
             }

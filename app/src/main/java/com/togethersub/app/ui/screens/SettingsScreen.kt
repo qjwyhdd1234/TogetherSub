@@ -579,11 +579,11 @@ fun SettingsScreen(
                             onUpdateSettings {
                                 it.copy(
                                     apiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                                    apiModel = "gemini-2.5-flash-lite"
+                                    apiModel = "gemini-3.5-flash-lite"
                                 )
                             }
                         },
-                        label = { Text("Gemini 2.5 Flash-Lite") }
+                        label = { Text("Gemini 3.5 Flash-Lite") }
                     )
                     AssistChip(
                         onClick = {
@@ -738,6 +738,18 @@ fun SettingsScreen(
                     text = s.visionApiTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
+                )
+                AssistChip(
+                    onClick = {
+                        onUpdateSettings {
+                            it.copy(
+                                visionApiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                                visionModel = "gemini-3.5-flash-lite",
+                                visionApiKey = if (it.visionApiKey.isBlank()) it.apiKey else it.visionApiKey
+                            )
+                        }
+                    },
+                    label = { Text("Gemini 3.5 Flash-Lite (Vision)") }
                 )
                 OutlinedTextField(
                     value = settings.visionApiBaseUrl,
