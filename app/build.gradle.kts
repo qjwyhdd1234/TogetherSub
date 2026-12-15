@@ -20,11 +20,27 @@ val localProperties = Properties().apply {
         localPropertiesFile.inputStream().use(::load)
     }
 }
+fun escapeBuildConfigString(raw: String): String =
+    raw.replace("\\", "\\\\").replace("\"", "\\\"")
+
 val defaultSiliconFlowKey = (
     localProperties.getProperty("SILICONFLOW_API_KEY")
         ?: System.getenv("SILICONFLOW_API_KEY")
         ?: ""
-    ).replace("\"", "\\\"")
+    )
+
+val defaultApiBaseUrl = (project.findProperty("togethersubApiBaseUrl") as? String)
+    ?.takeIf { it.isNotBlank() } ?: "https://api.siliconflow.cn/v1"
+val defaultApiModel = (project.findProperty("togethersubApiModel") as? String)
+    ?.takeIf { it.isNotBlank() } ?: "tencent/Hunyuan-MT-7B"
+val defaultApiKey = (project.findProperty("togethersubApiKey") as? String)
+    ?: defaultSiliconFlowKey
+val defaultVisionBaseUrl = (project.findProperty("togethersubVisionBaseUrl") as? String)
+    ?.takeIf { it.isNotBlank() } ?: "https://api.openai.com/v1"
+val defaultVisionModel = (project.findProperty("togethersubVisionModel") as? String)
+    ?.takeIf { it.isNotBlank() } ?: "gpt-4o-mini"
+val defaultVisionKey = (project.findProperty("togethersubVisionApiKey") as? String) ?: ""
+val privatePresetTag = (project.findProperty("togethersubPresetTag") as? String) ?: ""
 
 android {
     namespace = "com.togethersub.app"
@@ -38,7 +54,13 @@ android {
         versionName = "1.0.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "DEFAULT_API_KEY", "\"$defaultSiliconFlowKey\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${escapeBuildConfigString(defaultApiBaseUrl)}\"")
+        buildConfigField("String", "DEFAULT_API_MODEL", "\"${escapeBuildConfigString(defaultApiModel)}\"")
+        buildConfigField("String", "DEFAULT_API_KEY", "\"${escapeBuildConfigString(defaultApiKey)}\"")
+        buildConfigField("String", "DEFAULT_VISION_API_BASE_URL", "\"${escapeBuildConfigString(defaultVisionBaseUrl)}\"")
+        buildConfigField("String", "DEFAULT_VISION_MODEL", "\"${escapeBuildConfigString(defaultVisionModel)}\"")
+        buildConfigField("String", "DEFAULT_VISION_API_KEY", "\"${escapeBuildConfigString(defaultVisionKey)}\"")
+        buildConfigField("String", "PRIVATE_PRESET_TAG", "\"${escapeBuildConfigString(privatePresetTag)}\"")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")

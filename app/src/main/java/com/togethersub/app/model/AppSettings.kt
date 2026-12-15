@@ -207,9 +207,9 @@ data class AppSettings(
     val apiBaseUrl: String = DEFAULT_API_BASE_URL,
     val apiKey: String = DEFAULT_API_KEY,
     val apiModel: String = DEFAULT_API_MODEL,
-    val visionApiBaseUrl: String = "https://api.openai.com/v1",
-    val visionApiKey: String = "",
-    val visionModel: String = "gpt-4o-mini",
+    val visionApiBaseUrl: String = DEFAULT_VISION_API_BASE_URL,
+    val visionApiKey: String = DEFAULT_VISION_API_KEY,
+    val visionModel: String = DEFAULT_VISION_MODEL,
     val tessMirrorBaseUrl: String = "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main",
     val portraitCaptureRect: NormalizedRect = NormalizedRect.DEFAULT_PORTRAIT,
     val landscapeCaptureRect: NormalizedRect = NormalizedRect.DEFAULT_LANDSCAPE,
@@ -224,9 +224,12 @@ data class AppSettings(
     val autoCheckUpdates: Boolean = true
 ) {
     companion object {
-        const val DEFAULT_API_BASE_URL = "https://api.siliconflow.cn/v1"
-        const val DEFAULT_API_MODEL = "tencent/Hunyuan-MT-7B"
+        val DEFAULT_API_BASE_URL: String get() = BuildConfig.DEFAULT_API_BASE_URL
+        val DEFAULT_API_MODEL: String get() = BuildConfig.DEFAULT_API_MODEL
         val DEFAULT_API_KEY: String get() = BuildConfig.DEFAULT_API_KEY
+        val DEFAULT_VISION_API_BASE_URL: String get() = BuildConfig.DEFAULT_VISION_API_BASE_URL
+        val DEFAULT_VISION_MODEL: String get() = BuildConfig.DEFAULT_VISION_MODEL
+        val DEFAULT_VISION_API_KEY: String get() = BuildConfig.DEFAULT_VISION_API_KEY
         const val LEGACY_GITHUB_UPDATE_REPO = "daniubidani-debug/TogetherSub"
         const val DEFAULT_UPDATE_REPO = "https://gitcode.com/qjwyhdd/TogetherSub"
     }

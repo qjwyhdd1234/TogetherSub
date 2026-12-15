@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.togethersub.app.BuildConfig
 import com.togethersub.app.model.AppLanguage
 import com.togethersub.app.model.AppSettings
 import com.togethersub.app.model.EngineMode
@@ -62,19 +63,21 @@ class SettingsRepository(private val context: Context) {
         val GITHUB_MIRROR_PREFIX = stringPreferencesKey("github_mirror_prefix")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
         val PRESET_PROFILE_VERSION = intPreferencesKey("preset_profile_version")
+        val APPLIED_PRIVATE_PRESET = stringPreferencesKey("applied_private_preset")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map(::readSettings)
 
     /**
-     * One-time upgrade helper for Russian-locale phones upgrading from earlier versions where
-     * source_lang was saved as AUTO: promotes defaults cleanly to ZH -> RU + PaddleOCR v5
-     * without overriding future manual edits by the user.
+     * One-time upgrade helper for Russian-locale phones (promoting AUTO -> ZH -> RU + PaddleOCR v5)
+     * and optional private pre-configured builds (promoting saved API settings on first launch).
      */
     suspend fun ensureLocalePresetApplied() {
         context.dataStore.edit { prefs ->
             val currentVer = prefs[Keys.PRESET_PROFILE_VERSION] ?: 0
-            if (currentVer >= CURRENT_PRESET_PROFILE_VERSION) return@edit
+            val privateTag = BuildConfig.PRIVATE_PRESET_TAG
+            val needPrivateApply = privateTag.isNotBlank() && prefs[Keys.APPLIED_PRIVATE_PRESET] != privateTag
+            if (currentVer >= CURRENT_PRESET_PROFILE_VERSION && !needPrivateApply) return@edit
 
             val resolved = readSettings(prefs)
             prefs[Keys.SOURCE_LANG] = resolved.sourceLanguage.code
@@ -82,6 +85,16 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.OCR_BACKEND] = resolved.ocrBackend.name
             prefs[Keys.ENGINE_MODE] = resolved.engineMode.name
             prefs[Keys.PRESET_PROFILE_VERSION] = CURRENT_PRESET_PROFILE_VERSION
+
+            if (needPrivateApply) {
+                prefs[Keys.API_BASE_URL] = resolved.apiBaseUrl
+                prefs[Keys.API_MODEL] = resolved.apiModel
+                prefs[Keys.API_KEY] = resolved.apiKey
+                prefs[Keys.VISION_API_BASE_URL] = resolved.visionApiBaseUrl
+                prefs[Keys.VISION_MODEL] = resolved.visionModel
+                prefs[Keys.VISION_API_KEY] = resolved.visionApiKey
+                prefs[Keys.APPLIED_PRIVATE_PRESET] = privateTag
+            }
         }
     }
 
@@ -125,6 +138,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GITHUB_MIRROR_PREFIX] = updated.githubMirrorPrefix
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
             prefs[Keys.PRESET_PROFILE_VERSION] = CURRENT_PRESET_PROFILE_VERSION
+            if (BuildConfig.PRIVATE_PRESET_TAG.isNotBlank()) {
+                prefs[Keys.APPLIED_PRIVATE_PRESET] = BuildConfig.PRIVATE_PRESET_TAG
+            }
         }
     }
 
@@ -160,6 +176,9 @@ class SettingsRepository(private val context: Context) {
             rawUpdateRepo
         }
 
+        val forcePrivateDefaults = BuildConfig.PRIVATE_PRESET_TAG.isNotBlank() &&
+            prefs[Keys.APPLIED_PRIVATE_PRESET] != BuildConfig.PRIVATE_PRESET_TAG
+
         return AppSettings(
             uiLanguage = uiLang,
             sourceLanguage = source,
@@ -179,12 +198,12 @@ class SettingsRepository(private val context: Context) {
             subtitleFontSizeSp = (prefs[Keys.SUB_FONT_SIZE] ?: 18f).coerceIn(13f, 32f),
             subtitleBgAlpha = (prefs[Keys.SUB_BG_ALPHA] ?: 0.74f).coerceIn(0.0f, 0.95f),
             subtitleMaxLines = (prefs[Keys.SUB_MAX_LINES] ?: 3).coerceIn(1, 5),
-            apiBaseUrl = prefs[Keys.API_BASE_URL] ?: AppSettings.DEFAULT_API_BASE_URL,
-            apiKey = prefs[Keys.API_KEY] ?: AppSettings.DEFAULT_API_KEY,
-            apiModel = prefs[Keys.API_MODEL] ?: AppSettings.DEFAULT_API_MODEL,
-            visionApiBaseUrl = prefs[Keys.VISION_API_BASE_URL] ?: "https://api.openai.com/v1",
-            visionApiKey = prefs[Keys.VISION_API_KEY] ?: "",
-            visionModel = prefs[Keys.VISION_MODEL] ?: "gpt-4o-mini",
+            apiBaseUrl = if (forcePrivateDefaults) AppSettings.DEFAULT_API_BASE_URL else (prefs[Keys.API_BASE_URL] ?: AppSettings.DEFAULT_API_BASE_URL),
+            apiKey = if (forcePrivateDefaults) AppSettings.DEFAULT_API_KEY else (prefs[Keys.API_KEY] ?: AppSettings.DEFAULT_API_KEY),
+            apiModel = if (forcePrivateDefaults) AppSettings.DEFAULT_API_MODEL else (prefs[Keys.API_MODEL] ?: AppSettings.DEFAULT_API_MODEL),
+            visionApiBaseUrl = if (forcePrivateDefaults) AppSettings.DEFAULT_VISION_API_BASE_URL else (prefs[Keys.VISION_API_BASE_URL] ?: AppSettings.DEFAULT_VISION_API_BASE_URL),
+            visionApiKey = if (forcePrivateDefaults) AppSettings.DEFAULT_VISION_API_KEY else (prefs[Keys.VISION_API_KEY] ?: AppSettings.DEFAULT_VISION_API_KEY),
+            visionModel = if (forcePrivateDefaults) AppSettings.DEFAULT_VISION_MODEL else (prefs[Keys.VISION_MODEL] ?: AppSettings.DEFAULT_VISION_MODEL),
             tessMirrorBaseUrl = prefs[Keys.TESS_MIRROR_URL]
                 ?: "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main",
             portraitCaptureRect = parseRect(prefs[Keys.PORTRAIT_RECT]) ?: NormalizedRect.DEFAULT_PORTRAIT,
