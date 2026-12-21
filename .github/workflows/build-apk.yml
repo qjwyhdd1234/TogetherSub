@@ -56,8 +56,6 @@ jobs:
           fi
 
       - name: Build APK
-        env:
-          SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
         run: |
           if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
             gradle assembleRelease --stacktrace

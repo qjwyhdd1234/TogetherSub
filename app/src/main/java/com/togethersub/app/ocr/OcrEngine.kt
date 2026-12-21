@@ -29,15 +29,22 @@ class OcrCoordinator(
         settings: AppSettings,
         previousBitmap: Bitmap? = null
     ): Result<OcrOutput?> = runCatching {
+        val effectiveVisionKey = settings.visionApiKey.ifBlank {
+            if (settings.visionApiBaseUrl.trimEnd('/') == settings.apiBaseUrl.trimEnd('/')) {
+                settings.apiKey
+            } else {
+                ""
+            }
+        }
         if (settings.engineMode == EngineMode.CLOUD_VISION_DIRECT &&
-            settings.visionApiKey.isNotBlank()
+            effectiveVisionKey.isNotBlank()
         ) {
             val direct = cloudVisionOcrEngine.recognizeAndTranslate(
                 bitmap = bitmap,
                 sourceLang = settings.sourceLanguage,
                 targetLang = settings.targetLanguage,
                 baseUrl = settings.visionApiBaseUrl,
-                apiKey = settings.visionApiKey,
+                apiKey = effectiveVisionKey,
                 model = settings.visionModel
             )
             if (direct.isSuccess) {

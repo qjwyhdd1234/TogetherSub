@@ -27,13 +27,17 @@ class SettingsDefaultsTest {
     }
 
     @Test
-    fun preconfiguredDefaultsPointToSiliconFlowHunyuanAndGitCodeUpdater() {
+    fun preconfiguredDefaultsPointToGeminiWithoutKeysAndEnablePaddleOcr() {
         val defaults = AppSettings()
         assertEquals(EngineMode.HYBRID_LOCAL_OCR_CLOUD_TRANSLATE, defaults.engineMode)
         assertEquals(AppLanguage.defaultSourceForSystemLocale(), defaults.sourceLanguage)
         assertEquals(AppLanguage.defaultForSystemLocale(), defaults.targetLanguage)
-        assertEquals("https://api.siliconflow.cn/v1", defaults.apiBaseUrl)
-        assertEquals("tencent/Hunyuan-MT-7B", defaults.apiModel)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", defaults.apiBaseUrl)
+        assertEquals("gemini-3.5-flash-lite", defaults.apiModel)
+        assertEquals("", defaults.apiKey)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", defaults.visionApiBaseUrl)
+        assertEquals("gemini-3.5-flash-lite", defaults.visionModel)
+        assertEquals("", defaults.visionApiKey)
         assertEquals("https://gitcode.com/qjwyhdd/TogetherSub", defaults.updateRepo)
         assertEquals(true, defaults.autoCheckUpdates)
         assertEquals(true, defaults.anchorSubtitleAbove)

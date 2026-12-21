@@ -96,7 +96,7 @@ class CloudVisionOcrEngine(
             }
 
             val payload = VisionChatRequest(
-                model = model.ifBlank { "gpt-4o-mini" },
+                model = model.ifBlank { com.togethersub.app.model.AppSettings.DEFAULT_VISION_MODEL },
                 messages = listOf(
                     VisionMessage(
                         role = "user",

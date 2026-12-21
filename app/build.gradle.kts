@@ -23,22 +23,15 @@ val localProperties = Properties().apply {
 fun escapeBuildConfigString(raw: String): String =
     raw.replace("\\", "\\\\").replace("\"", "\\\"")
 
-val defaultSiliconFlowKey = (
-    localProperties.getProperty("SILICONFLOW_API_KEY")
-        ?: System.getenv("SILICONFLOW_API_KEY")
-        ?: ""
-    )
-
 val defaultApiBaseUrl = (project.findProperty("togethersubApiBaseUrl") as? String)
-    ?.takeIf { it.isNotBlank() } ?: "https://api.siliconflow.cn/v1"
+    ?.takeIf { it.isNotBlank() } ?: "https://generativelanguage.googleapis.com/v1beta/openai"
 val defaultApiModel = (project.findProperty("togethersubApiModel") as? String)
-    ?.takeIf { it.isNotBlank() } ?: "tencent/Hunyuan-MT-7B"
-val defaultApiKey = (project.findProperty("togethersubApiKey") as? String)
-    ?: defaultSiliconFlowKey
+    ?.takeIf { it.isNotBlank() } ?: "gemini-3.5-flash-lite"
+val defaultApiKey = (project.findProperty("togethersubApiKey") as? String) ?: ""
 val defaultVisionBaseUrl = (project.findProperty("togethersubVisionBaseUrl") as? String)
-    ?.takeIf { it.isNotBlank() } ?: "https://api.openai.com/v1"
+    ?.takeIf { it.isNotBlank() } ?: "https://generativelanguage.googleapis.com/v1beta/openai"
 val defaultVisionModel = (project.findProperty("togethersubVisionModel") as? String)
-    ?.takeIf { it.isNotBlank() } ?: "gpt-4o-mini"
+    ?.takeIf { it.isNotBlank() } ?: "gemini-3.5-flash-lite"
 val defaultVisionKey = (project.findProperty("togethersubVisionApiKey") as? String) ?: ""
 val privatePresetTag = (project.findProperty("togethersubPresetTag") as? String) ?: ""
 
@@ -50,8 +43,8 @@ android {
         applicationId = "com.togethersub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 11
+        versionName = "1.0.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${escapeBuildConfigString(defaultApiBaseUrl)}\"")
