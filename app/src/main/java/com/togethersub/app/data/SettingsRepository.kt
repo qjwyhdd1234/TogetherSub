@@ -84,6 +84,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.TARGET_LANG] = resolved.targetLanguage.code
             prefs[Keys.OCR_BACKEND] = resolved.ocrBackend.name
             prefs[Keys.ENGINE_MODE] = resolved.engineMode.name
+            prefs[Keys.UPDATE_REPO] = resolved.updateRepo
             prefs[Keys.PRESET_PROFILE_VERSION] = CURRENT_PRESET_PROFILE_VERSION
 
             if (needPrivateApply) {
@@ -167,9 +168,16 @@ class SettingsRepository(private val context: Context) {
         } ?: OcrBackend.PADDLE_OCR
 
         val rawUpdateRepo = prefs[Keys.UPDATE_REPO]?.trim()
+        val isLegacyGithub = rawUpdateRepo.equals(AppSettings.LEGACY_GITHUB_UPDATE_REPO, ignoreCase = true) ||
+            rawUpdateRepo.equals("https://github.com/${AppSettings.LEGACY_GITHUB_UPDATE_REPO}", ignoreCase = true)
+        val isLegacyGitCodeDefault = presetVer < CURRENT_PRESET_PROFILE_VERSION && (
+            rawUpdateRepo.equals(AppSettings.LEGACY_GITCODE_UPDATE_REPO, ignoreCase = true) ||
+                rawUpdateRepo.equals("gitcode:qjwyhdd/TogetherSub", ignoreCase = true)
+            )
         val resolvedUpdateRepo = if (
             rawUpdateRepo.isNullOrEmpty() ||
-            rawUpdateRepo.equals(AppSettings.LEGACY_GITHUB_UPDATE_REPO, ignoreCase = true)
+            isLegacyGithub ||
+            isLegacyGitCodeDefault
         ) {
             AppSettings.DEFAULT_UPDATE_REPO
         } else {
@@ -243,6 +251,6 @@ class SettingsRepository(private val context: Context) {
     }
 
     companion object {
-        private const val CURRENT_PRESET_PROFILE_VERSION = 2
+        private const val CURRENT_PRESET_PROFILE_VERSION = 3
     }
 }

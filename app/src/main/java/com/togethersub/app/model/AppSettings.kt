@@ -231,6 +231,7 @@ data class AppSettings(
         val DEFAULT_VISION_MODEL: String get() = BuildConfig.DEFAULT_VISION_MODEL
         val DEFAULT_VISION_API_KEY: String get() = BuildConfig.DEFAULT_VISION_API_KEY
         const val LEGACY_GITHUB_UPDATE_REPO = "daniubidani-debug/TogetherSub"
-        const val DEFAULT_UPDATE_REPO = "https://gitcode.com/qjwyhdd/TogetherSub"
+        const val LEGACY_GITCODE_UPDATE_REPO = "https://gitcode.com/qjwyhdd/TogetherSub"
+        const val DEFAULT_UPDATE_REPO = "https://github.com/qjwyhdd1234/TogetherSub"
     }
 }

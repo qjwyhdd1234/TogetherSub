@@ -38,7 +38,7 @@ class SettingsDefaultsTest {
         assertEquals("https://generativelanguage.googleapis.com/v1beta/openai", defaults.visionApiBaseUrl)
         assertEquals("gemini-3.5-flash-lite", defaults.visionModel)
         assertEquals("", defaults.visionApiKey)
-        assertEquals("https://gitcode.com/qjwyhdd/TogetherSub", defaults.updateRepo)
+        assertEquals("https://github.com/qjwyhdd1234/TogetherSub", defaults.updateRepo)
         assertEquals(true, defaults.autoCheckUpdates)
         assertEquals(true, defaults.anchorSubtitleAbove)
         assertEquals(OcrBackend.PADDLE_OCR, defaults.ocrBackend)
